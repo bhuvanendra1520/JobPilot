@@ -1,5 +1,6 @@
 #!/bin/bash
-# Nightly discovery runner, invoked by launchd. macOS-only.
+# Scheduled discovery runner, invoked by launchd on a weekday/8-hourly
+# schedule (see scripts/launchagent.example.plist). macOS-only.
 #
 # Install with scripts/launchagent.example.plist; see /onboarding Track C.
 #

@@ -23,6 +23,10 @@ example="profile/pii_denylist.example.txt"
 
 # Tracked paths that carry denylisted strings on purpose. Edit deliberately.
 #   LICENSE          — MIT attribution names the copyright holder by design.
+#   pyproject.toml   — [project.urls] names the repo's own public URL by
+#                      design, which necessarily contains whatever account/org
+#                      the repo lives under -- the same string a fork's own
+#                      denylist tells this gate to catch elsewhere.
 #   data/universe/*  — vendored MIT company lists (real company names), and the
 #                      source of every substring false positive seen so far.
 #   the example      — a file OF patterns; every pattern matches its own line,
@@ -38,6 +42,7 @@ example="profile/pii_denylist.example.txt"
 #                      which strips the name Word stamps into the metadata.
 allowlist=(
   LICENSE
+  pyproject.toml
   "$example"
   data/universe/ashby.csv
   data/universe/greenhouse.csv

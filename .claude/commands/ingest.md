@@ -31,13 +31,17 @@ cd "$(git rev-parse --show-toplevel)" || { echo "ERROR: not inside the repo."; e
 test -n "$2" || { echo "ERROR: /ingest requires <url> <vertical>."; exit 1; }
 uv run verticals-check || exit 1
 test -f profile/scoring_rubric.md || { echo "ERROR: profile/scoring_rubric.md missing -- score-judge reads it."; exit 1; }
-# score_cli dump clears staging unconditionally, so a concurrent /score would
-# lose its judged batches.
+# score_cli dump clears staging unconditionally, so a concurrent /score --
+# or a second concurrent /ingest -- would lose its judged batches, and step 2
+# rebuilds clean.parquet wholesale, so two /ingest runs racing step 2 would
+# stomp each other's write. The lock covers steps 2-3; release it at the end
+# of step 3, on every exit path (including the two guard failures below).
 test -z "$(ls -A jobs/scored.staging 2>/dev/null)" || { echo "ERROR: jobs/scored.staging is non-empty -- a /score is in flight. Re-run /ingest after it finishes."; exit 1; }
+mkdir jobs/.ingest.lock 2>/dev/null || { echo "ERROR: another /ingest is in flight (jobs/.ingest.lock exists). Re-run /ingest after it finishes, or if a previous /ingest crashed before releasing it, remove jobs/.ingest.lock by hand."; exit 1; }
 # Step 2 writes into jobs/raw/ and rebuilds clean.parquet + the seen ledger, so
-# a discovery run must not be mid-flight. The bracketed letters keep the pattern
-# from matching this command line itself.
-pgrep -f 'discovery[.]orchestrato[r]|/discove[r]$' >/dev/null && { echo "ERROR: a discovery run is in flight. Re-run /ingest after it finishes."; exit 1; }
+# a discovery run -- including a resumed one -- must not be mid-flight. The
+# bracketed letters keep the pattern from matching this command line itself.
+pgrep -f 'discovery[.]orchestrato[r]|/discove[r]([ ]|$)' >/dev/null && { rmdir jobs/.ingest.lock; echo "ERROR: a discovery run is in flight. Re-run /ingest after it finishes."; exit 1; }
 ```
 
 If `resume` was requested (or implied), also — `tailor-prep`'s prereqs, which
@@ -69,7 +73,10 @@ later step**: a duplicate already in `clean.parquet` can win dedupe on a longer
 `jd_text` and keep its own vertical, url and source. If it differs from `$2`,
 use the printed one and say so in step 6.
 
-On exit 1, match the message:
+On exit 1, match the message. Step 1's lock guards steps 2-3 against a second
+concurrent `/ingest`; every `Stop` action below must release it first —
+`rmdir jobs/.ingest.lock` — the `continue`/retry rows keep holding it into
+step 3.
 
 | Message | Action |
 |---|---|
@@ -109,8 +116,10 @@ auto-skipping it, so it gets real subscores and `keywords_to_mirror`. Read
   " <job_id>
   ```
 
-  `True` → skip to step 4 (a re-tailor becomes `_v2`). Do **not** spawn a judge;
-  the range would not exist. `False` → stop; the `job_id` is in neither file.
+  Either way, release the lock now — `rmdir jobs/.ingest.lock` — nothing further
+  in this branch touches staging. `True` → skip to step 4 (a re-tailor becomes
+  `_v2`). Do **not** spawn a judge; the range would not exist. `False` → stop;
+  the `job_id` is in neither file.
 - `1` → continue:
 
 ```bash
@@ -129,12 +138,14 @@ uv run python -m src.score_cli merge --no-prune
 ```
 
 - `check-coverage` exit 1 → delete the batch, re-spawn once, re-check. Still
-  failing → stop before tailoring.
+  failing → release the lock (`rmdir jobs/.ingest.lock`) and stop before
+  tailoring.
 - `merge` `ValueError: Cannot merge` → fix the named row in the named batch
   file in place, re-run merge. Never re-spawn for a row fix.
 - `--no-prune` is required: step 2 rebuilt `clean.parquet` over the 14-day raw
   window, so pruning here would delete every aged-out row from
   `scored.parquet`.
+- Once `merge` succeeds, release the lock: `rmdir jobs/.ingest.lock`.
 
 ## Step 4 — resume
 

@@ -38,12 +38,12 @@ ineligible:
   - "require sponsorship now or in the future"
   - "not now or in the future require sponsorship"
   - "does not now or in the future require"
-
-opt_ok:
   - "no sponsorship"
   - "unable to sponsor"
   - "will not sponsor"
   - "no visa sponsorship"
+
+opt_ok: []
 
 sponsors:
   - "visa sponsorship"
@@ -51,7 +51,4 @@ sponsors:
   - "sponsorship available"
   - "willing to sponsor"
 
-false_positive_guard:
-  - "must be authorized to work in the US"
-  - "work authorization required"
-  - "authorized to work in the United States"
+false_positive_guard: []

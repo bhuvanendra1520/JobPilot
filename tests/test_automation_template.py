@@ -41,11 +41,16 @@ class TestPlist:
         assert args[0] == "/bin/bash"
         assert args[1].endswith("/scripts/nightly_discovery.sh")
 
-    def test_runs_before_the_workday_and_after_the_pmset_wake(self):
-        """The wake is scheduled at 01:55, so the job must be later than that
-        and still overnight."""
+    def test_runs_weekdays_every_8_hours(self):
+        """The wake is scheduled at 01:55, so the first daily slot must be
+        later than that. Schedule: 02:00 / 10:00 / 18:00, Mon-Fri only (15
+        entries: 3 times x 5 weekdays; Weekday 1-5 = Mon-Fri)."""
         when = _filled()["StartCalendarInterval"]
-        assert when["Hour"] == 2 and when["Minute"] == 0
+        assert isinstance(when, list) and len(when) == 15
+        seen = {(d["Hour"], d["Minute"], d["Weekday"]) for d in when}
+        assert seen == {
+            (h, 0, wd) for h in (2, 10, 18) for wd in (1, 2, 3, 4, 5)
+        }
 
     def test_documents_the_pmset_wake(self):
         """Without a scheduled wake, a job whose time falls during sleep is

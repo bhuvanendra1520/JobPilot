@@ -193,7 +193,7 @@ file still needs it.
 
 ## The PII gate
 
-The repo is public (`github.com/abhishektuteja01/ApplYourself`).
+The repo is public.
 `scripts/pii_scan.sh` fails on any denylisted string in a tracked file, reading
 patterns from gitignored `profile/pii_denylist.txt`. `.githooks/pre-push` runs it
 (`git config core.hooksPath .githooks`, once per clone). It reads the git

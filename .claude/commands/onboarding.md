@@ -311,11 +311,17 @@ blocks the happy path.
 - **Publishing your fork publicly** — set up the PII gate first; the README's
   "Before you push" section is the whole procedure.
 
-## Nightly discovery (macOS only)
+## Scheduled discovery (macOS only)
 
 Offer this only after the happy path works end to end. It depends on `launchd`,
 `caffeinate` and `pmset`. `scripts/nightly_discovery.sh` derives the repo from
 its own location and needs no editing.
+
+Default schedule (baked into `scripts/launchagent.example.plist`): weekdays
+only, every 8 hours — 02:00 / 10:00 / 18:00. `pmset repeat wakeorpoweron`
+accepts only one daily wake time, so only the 02:00 run has a guaranteed wake;
+10:00 and 18:00 fire only if the Mac is already awake then (the normal case on
+a workday) and are silently skipped, not deferred, otherwise.
 
 Show `pmset -g sched` first — the block below **replaces** their wake schedule
 wholesale — then print it for them to run. Do not run any of it: it writes
@@ -327,7 +333,7 @@ mkdir -p logs ~/Library/LaunchAgents
 sed -e "s|__LABEL__|$LABEL|g" -e "s|__REPO__|$PWD|g" \
     scripts/launchagent.example.plist > ~/Library/LaunchAgents/$LABEL.plist
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/$LABEL.plist
-sudo pmset repeat wakeorpoweron MTWRFSU 01:55:00
+sudo pmset repeat wakeorpoweron MTWRF 01:55:00
 launchctl print gui/$(id -u)/$LABEL | head -20
 ```
 
@@ -340,13 +346,14 @@ configuration it loaded.
 
 Four ways an empty morning happens: the Mac was asleep at 02:00 with no wake
 scheduled (a `launchd` job whose time falls during sleep is skipped, not
-deferred); the wake fired at 01:55 but idle sleep took it back down before 02:00
-(move the wake to 01:59 if their `pmset sleep` is under 5 minutes —
-`caffeinate` is inside the job and cannot help before it starts); the Mac was
-shut down or on battery (`wakeorpoweron` boots to the login window, where the
-`gui/` domain holding the agent is not loaded); or `sudo pmset repeat` silently
-replaced an existing schedule. After the first night: `ls logs/` and read the
-newest `discovery_<timestamp>.log`.
+deferred — the same is true, with no fallback at all, for the unguaranteed
+10:00 and 18:00 slots); the wake fired at 01:55 but idle sleep took it back
+down before 02:00 (move the wake to 01:59 if their `pmset sleep` is under 5
+minutes — `caffeinate` is inside the job and cannot help before it starts);
+the Mac was shut down or on battery (`wakeorpoweron` boots to the login
+window, where the `gui/` domain holding the agent is not loaded); or
+`sudo pmset repeat` silently replaced an existing schedule. After the first
+run: `ls logs/` and read the newest `discovery_<timestamp>.log`.
 
 ---
 

@@ -32,9 +32,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/abhishektuteja01/ApplYourself"
-Repository = "https://github.com/abhishektuteja01/ApplYourself"
-Issues = "https://github.com/abhishektuteja01/ApplYourself/issues"
+Homepage = "https://github.com/bhuvanendra1520/JobPilot"
+Repository = "https://github.com/bhuvanendra1520/JobPilot"
+Issues = "https://github.com/bhuvanendra1520/JobPilot/issues"
 
 [project.scripts]
 ingest-url = "src.discovery.ingest_url:main"

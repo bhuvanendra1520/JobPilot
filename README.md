@@ -190,14 +190,16 @@ Slash commands (in Claude Code): `/onboarding`, `/score`, `/rescore`, `/tailor`,
 `/cover-letter`, `/outreach`, `/track`, `/standup`, `/new-vertical`,
 `/suggest-synonyms`, `/no_ai_slop`.
 
-### Running it nightly (macOS)
+### Running it on a schedule (macOS)
 
 `scripts/nightly_discovery.sh` plus `scripts/launchagent.example.plist` schedule
-the scrape at 02:00, wrapped in `caffeinate` so sleep does not kill it mid-run. A
-`launchd` job whose start time falls while the Mac is asleep is skipped rather
-than deferred, so it needs a `pmset` wake a few minutes earlier. `/onboarding`
-prints the install block for you at the end; scoring stays a morning decision,
-since it needs a Claude Code session.
+the scrape for weekdays only, every 8 hours (02:00 / 10:00 / 18:00), wrapped in
+`caffeinate` so sleep does not kill it mid-run. A `launchd` job whose start time
+falls while the Mac is asleep is skipped rather than deferred; `pmset` can only
+guarantee one daily wake, so only the 02:00 run has a scheduled wake — 10:00 and
+18:00 fire only if the Mac is already awake then. `/onboarding` prints the
+install block for you at the end; scoring stays a morning decision, since it
+needs a Claude Code session.
 
 Read a command's `.md` before running it — the real orchestration logic lives
 there, not in `src/`.
