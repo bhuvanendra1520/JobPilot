@@ -27,8 +27,8 @@ class CareersError(Exception):
         self.permanent = permanent
 
 def _sleep_or_raise(delay: float, deadline_ts: float | None, url: str) -> None:
-    """Sleep `delay`, unless that would cross the run deadline."""
-    if deadline_ts and time.time() + delay > deadline_ts:
+    """Sleep `delay`, unless that would cross the run deadline (time.monotonic)."""
+    if deadline_ts and time.monotonic() + delay > deadline_ts:
         raise CareersError(f"deadline reached before retry ({delay:.1f}s): {url}")
     time.sleep(delay)
 

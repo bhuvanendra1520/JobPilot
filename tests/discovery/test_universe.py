@@ -153,3 +153,16 @@ def test_universe_empty_name_or_slug_skipped(tmp_path, monkeypatch, caplog):
     assert len(res) == 1
     assert res[0].slug == "slug3"
     assert "empty name or slug" in caplog.text.lower()
+
+
+def test_parallel_health_updates_are_not_lost(tmp_path, monkeypatch):
+    """Each update rewrites the whole ledger, and three boards poll at once."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr(universe, "HEALTH_PATH", tmp_path / "health.parquet")
+    jobs = [(ats, f"co{i}") for i in range(15) for ats in ("greenhouse", "lever", "ashby")]
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        list(pool.map(lambda j: universe.update_health(*j, success=True, rows=1), jobs))
+
+    df = pd.read_parquet(universe.HEALTH_PATH)
+    assert set(zip(df["ats"], df["slug"])) == set(jobs)

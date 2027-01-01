@@ -4,8 +4,10 @@ import logging
 import argparse
 import re
 import sys
+import threading
 import time
 import traceback
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import pandas as pd
 
@@ -16,6 +18,7 @@ from src.discovery.sources.jobspy_source import LinkedinSource, IndeedSource
 from src.discovery.sources.ats.greenhouse import GreenhouseSource
 from src.discovery.sources.ats.lever import LeverSource
 from src.discovery.sources.ats.ashby import AshbySource
+from src.discovery.sources.ats.registry import ATS_SOURCE_NAMES
 from src.discovery.schema import validate_frame, COLUMNS
 from src import verticals
 from src.parquet_io import write_parquet
@@ -44,14 +47,109 @@ class Context:
         self.config = config
         self.deadline_ts = deadline_ts
         self.verticals = verticals.get_config()
+        self._stop = threading.Event()
+
+    def stop(self) -> None:
+        """Make every running source return at its next deadline check."""
+        self._stop.set()
+
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
 
     def deadline_reached(self) -> bool:
+        if self.stopped:
+            return True
         if self.deadline_ts == 0.0:
             return False
-        return time.time() > self.deadline_ts
+        return time.monotonic() > self.deadline_ts
 
 def get_sources():
     return [InboxSource(), LinkedinSource(), IndeedSource(), GreenhouseSource(), LeverSource(), AshbySource()]
+
+def _shard_path(run_id: str, source_name: str):
+    return JOBS_RAW / f"{run_id}_{source_name}.parquet"
+
+def _batches(sources: list) -> list[list]:
+    """One source at a time, except the company boards: each is a different
+    host with its own pacing, so they run side by side."""
+    boards = [s for s in sources if s.name in ATS_SOURCE_NAMES]
+    batches = [[s] for s in sources if s.name not in ATS_SOURCE_NAMES]
+    return batches + [boards] if boards else batches
+
+def _run_source(source, ctx: Context, run_id: str, scraped_date) -> list[str]:
+    """Fetch one source, write its shard, return its report lines."""
+    t0, wall0 = time.monotonic(), time.time()
+    try:
+        res = source.fetch(ctx)
+    except Exception:  # noqa: BLE001 — deliberate per-source containment
+        # Broad on purpose: one source's crash must not cost the other
+        # five their shards. No shard is written, so --resume retries it.
+        log.exception("Source %s crashed; continuing.", source.name)
+        return [
+            f"### Source: {source.name}",
+            f"Time: {time.monotonic() - t0:.1f}s",
+            "**CRASHED** — no shard written, source skipped this run",
+            "```",
+            traceback.format_exc().rstrip(),
+            "```",
+            "",
+        ]
+    dur = time.monotonic() - t0
+    asleep = time.time() - wall0 - dur
+
+    if ctx.stopped:
+        # Cut short by an interrupt: no shard, so --resume polls it in full.
+        return [f"### Source: {source.name}", "**INTERRUPTED** — no shard written", ""]
+
+    if res.rows:
+        df = pd.DataFrame(res.rows)
+        df["ingested_run_id"] = run_id
+        df["scraped_date"] = scraped_date
+    else:
+        df = pd.DataFrame(columns=COLUMNS + ["ingested_run_id", "scraped_date"])
+    df = validate_frame(df)
+    write_parquet(df, _shard_path(run_id, source.name))
+
+    lines = [f"### Source: {source.name}", f"Time: {dur:.1f}s"]
+    if asleep > 60:
+        lines.append(f"Computer asleep for a further {asleep / 60:.0f} min")
+    if df.empty:
+        if source.name == "manual":
+            lines.append("ZERO rows (inbox empty)")
+        else:
+            lines.append("ZERO rows (likely rate-limited or no results)")
+    else:
+        lines.append(f"Rows: {len(df)}")
+    if res.errors:
+        lines.append("Errors:")
+        lines.extend(f"- {e}" for e in res.errors)
+    lines.extend(res.report_lines or [])
+    lines.append("")
+    return lines
+
+def _run_batch(batch: list, ctx: Context, run_id: str, scraped_date,
+               report_lines: list[str]) -> None:
+    """Run a batch, appending report lines in batch order. A failure outside
+    fetch() propagates, after the other sources in the batch have finished."""
+    if len(batch) == 1:
+        report_lines.extend(_run_source(batch[0], ctx, run_id, scraped_date))
+        return
+    with ThreadPoolExecutor(max_workers=len(batch)) as pool:
+        futures = [pool.submit(_run_source, s, ctx, run_id, scraped_date) for s in batch]
+        try:
+            failure = None
+            for future in futures:
+                try:
+                    report_lines.extend(future.result())
+                except Exception as e:  # noqa: BLE001 — re-raised below
+                    failure = failure or e
+            if failure:
+                raise failure
+        except KeyboardInterrupt:
+            # Leaving the pool waits for its threads, which could be hours.
+            ctx.stop()
+            raise
 
 def main(args=None):
     logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -80,7 +178,9 @@ def main(args=None):
     # deadline_ts is only meaningful when it is positive, and deadline_reached()
     # reads 0.0 as "no deadline set" for exactly the case that never scrapes.
     scrape_enabled = config.deadline_hours > 0
-    deadline_ts = time.time() + config.deadline_hours * 3600 if scrape_enabled else 0.0
+    # Monotonic, not wall clock: on macOS and Linux it pauses while the computer
+    # sleeps, so a closed lid does not use up the scrape.
+    deadline_ts = time.monotonic() + config.deadline_hours * 3600 if scrape_enabled else 0.0
 
     ctx = Context(config=config, deadline_ts=deadline_ts)
 
@@ -129,64 +229,21 @@ def main(args=None):
         enabled_sources = []
 
     try:
-        for source in enabled_sources:
-            shard_file = JOBS_RAW / f"{run_id}_{source.name}.parquet"
-            if parsed.resume and shard_file.exists():
-                log.info("Skipping %s, shard exists.", source.name)
-                continue
-
-            t0 = time.time()
-            try:
-                res = source.fetch(ctx)
-            except Exception:  # noqa: BLE001 — deliberate per-source containment
-                # Broad on purpose: one source's crash must not cost the other
-                # five their shards. No shard is written, so --resume retries it.
-                log.exception("Source %s crashed; continuing.", source.name)
-                report_lines.extend([
-                    f"### Source: {source.name}",
-                    f"Time: {time.time() - t0:.1f}s",
-                    "**CRASHED** — no shard written, source skipped this run",
-                    "```",
-                    traceback.format_exc().rstrip(),
-                    "```",
-                    "",
-                ])
-                if ctx.deadline_reached():
-                    report_lines.append(f"**DEADLINE REACHED** after {source.name}.")
-                    break
-                continue
-            dur = time.time() - t0
-
-            df = pd.DataFrame(res.rows) if res.rows else pd.DataFrame()
-            if not df.empty:
-                df["ingested_run_id"] = run_id
-                df["scraped_date"] = scraped_date
-                df = validate_frame(df)
-            else:
-                df = pd.DataFrame(columns=COLUMNS + ["ingested_run_id", "scraped_date"])
-                df = validate_frame(df)
-
-            write_parquet(df, shard_file)
-
-            report_lines.append(f"### Source: {source.name}")
-            report_lines.append(f"Time: {dur:.1f}s")
-            if df.empty:
-                if source.name == "manual":
-                    report_lines.append("ZERO rows (inbox empty)")
+        for batch in _batches(enabled_sources):
+            pending = []
+            for source in batch:
+                if parsed.resume and _shard_path(run_id, source.name).exists():
+                    log.info("Skipping %s, shard exists.", source.name)
                 else:
-                    report_lines.append("ZERO rows (likely rate-limited or no results)")
-            else:
-                report_lines.append(f"Rows: {len(df)}")
-            if res.errors:
-                report_lines.append("Errors:")
-                for e in res.errors:
-                    report_lines.append(f"- {e}")
-            if res.report_lines:
-                report_lines.extend(res.report_lines)
-            report_lines.append("")
+                    pending.append(source)
+            if not pending:
+                continue
+
+            _run_batch(pending, ctx, run_id, scraped_date, report_lines)
 
             if ctx.deadline_reached():
-                report_lines.append(f"**DEADLINE REACHED** after {source.name}.")
+                names = ", ".join(s.name for s in pending)
+                report_lines.append(f"**DEADLINE REACHED** after {names}.")
                 break
 
     finally:
