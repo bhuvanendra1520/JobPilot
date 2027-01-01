@@ -15,6 +15,7 @@ from src.discovery.config import load_config
 from src.discovery import cleaning
 from src.discovery.inbox import InboxSource
 from src.discovery.sources.jobspy_source import LinkedinSource, IndeedSource
+from src.discovery.sources.jsearch_source import JSearchSource
 from src.discovery.sources.ats.greenhouse import GreenhouseSource
 from src.discovery.sources.ats.lever import LeverSource
 from src.discovery.sources.ats.ashby import AshbySource
@@ -65,7 +66,8 @@ class Context:
         return time.monotonic() > self.deadline_ts
 
 def get_sources():
-    return [InboxSource(), LinkedinSource(), IndeedSource(), GreenhouseSource(), LeverSource(), AshbySource()]
+    return [InboxSource(), JSearchSource(), LinkedinSource(), IndeedSource(),
+            GreenhouseSource(), LeverSource(), AshbySource()]
 
 def _shard_path(run_id: str, source_name: str):
     return JOBS_RAW / f"{run_id}_{source_name}.parquet"
@@ -210,7 +212,7 @@ def main(args=None):
     preamble_len = len(report_lines)
 
     sources = get_sources()
-    fixed_order = ["manual", "linkedin", "indeed", "greenhouse", "lever", "ashby"]
+    fixed_order = ["manual", "jsearch", "linkedin", "indeed", "greenhouse", "lever", "ashby"]
 
     enabled_sources = []
     source_map = {s.name: s for s in sources}

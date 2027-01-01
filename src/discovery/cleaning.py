@@ -19,6 +19,8 @@ Operations execute in this exact step order:
      scored.parquet (deterministic READ of Claude's sidecar — R7 intact),
      purge rows RESURFACE_AFTER_DAYS past expiry, stamp first_seen for new ids
   8. Glob pipeline/*/state.yaml -> set already_seen + application_status
+  8b. Merge reposts across company names: same JD, title and location
+     (tracked and manual rows are never dropped)
   9. Drop expired rows per the seen-ledger tiers (tracked rows never expire)
   10. Initialize Claude-owned columns with defaults
   11. Write clean.parquet + clean.preview.jsonl + ## Cleaning run-report section
@@ -425,6 +427,50 @@ def apply_state_yaml(df: pd.DataFrame, pipeline_dir: Path) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------
+# Step 8b — merge reposts across company names
+# ---------------------------------------------------------------------
+
+# Below this, identical text is more likely boilerplate than the same posting.
+MIN_FINGERPRINT_CHARS = 500
+# Sources whose company name is scraped off a page, so the least trustworthy.
+AGGREGATOR_SOURCES = ("jsearch",)
+
+
+def jd_fingerprint(jd_text: str | None) -> str:
+    """Letters and digits only, so formatting differences between sites do not
+    matter. "" when the text is too short to identify a posting."""
+    text = re.sub(r"[\W_]+", "", jd_text.lower()) if isinstance(jd_text, str) else ""
+    return text if len(text) >= MIN_FINGERPRINT_CHARS else ""
+
+
+def merge_reposts(df: pd.DataFrame, ledger: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Collapse rows sharing JD, title and location to one. Keeps the tracked
+    row, then manual, then first seen, then non-aggregator. Returns the
+    surviving rows and one report line per dropped row."""
+    if df.empty:
+        return df.copy(), []
+    work = pd.DataFrame({
+        "jd": df["jd_text"].map(jd_fingerprint),
+        "title": df["title_normalized"],
+        "location": df["location"].fillna("").astype(str).str.strip().str.lower(),
+        "job_id": df["job_id"],
+        "company": df["company_normalized"],
+        "untracked": ~df["already_seen"].astype(bool),
+        "not_manual": df["source"] != "manual",
+        "first_seen": df["job_id"].map(ledger.set_index("job_id")["first_seen"]),
+        "aggregator": df["source"].isin(AGGREGATOR_SOURCES),
+    }, index=df.index)
+    work = work[(work["jd"] != "") & (work["location"] != "")].sort_values(
+        ["untracked", "not_manual", "first_seen", "aggregator", "company"], kind="stable")
+    keys = ["jd", "title", "location"]
+    work["kept_id"] = work.groupby(keys)["job_id"].transform("first")
+    drop = work[work.duplicated(subset=keys) & work["untracked"] & work["not_manual"]]
+    report = [f"{r.job_id} {r.company} | {r.title} (same as {r.kept_id})"
+              for r in drop.itertuples()]
+    return df.drop(index=drop.index), report
+
+
+# ---------------------------------------------------------------------
 # Step 9 — seen-ledger expiry
 # ---------------------------------------------------------------------
 
@@ -728,6 +774,8 @@ def _append_cleaning_section(report_path: Path, run_id: str, stats: dict) -> Non
         f"(dropped {stats.get('dropped_exact', 0)})",
         f"- after near dedupe (WRatio>=90): {stats.get('after_near_dedupe', 0)} "
         f"(dropped {stats.get('dropped_near', 0)})",
+        f"- after repost merge: {stats.get('after_reposts', 0)} "
+        f"(dropped {stats.get('dropped_reposts', 0)})",
         f"- after seen-ledger expiry: {stats.get('after_expiry', 0)} "
         f"(dropped {stats.get('dropped_expired', 0)})",
         f"- final rows: {stats.get('final_rows', 0)}",
@@ -759,6 +807,12 @@ def _append_cleaning_section(report_path: Path, run_id: str, stats: dict) -> Non
     if near_dropped:
         lines += ["### Near-dup rows dropped", ""]
         lines += [f"- {row}" for row in near_dropped]
+        lines.append("")
+
+    reposts_merged = stats.get("reposts_merged", [])
+    if reposts_merged:
+        lines += ["### Reposts merged", ""]
+        lines += [f"- {row}" for row in reposts_merged]
         lines.append("")
 
     with report_path.open("a", encoding="utf-8") as f:
@@ -870,6 +924,9 @@ def run(
     )
     # step 8
     df = apply_state_yaml(df, pipeline_dir)
+    # step 8b — before expiry, so a repost cannot outlive the row it repeats
+    df, reposts_merged = merge_reposts(df, ledger)
+    after_reposts = len(df)
     # step 9 — retention expiry (tracked rows exempt)
     df = apply_expiry(df, ledger, today_ts)
     after_expiry = len(df)
@@ -902,7 +959,10 @@ def run(
         "dropped_near": after_exact - after_near,
         "near_dropped": near_dropped,
         "after_expiry": after_expiry,
-        "dropped_expired": after_near - after_expiry,
+        "after_reposts": after_reposts,
+        "dropped_reposts": after_near - after_reposts,
+        "reposts_merged": reposts_merged,
+        "dropped_expired": after_reposts - after_expiry,
         "final_rows": len(df),
         "per_source": per_source,
     }

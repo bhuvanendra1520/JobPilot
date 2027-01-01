@@ -20,7 +20,7 @@ def test_every_default_source_is_live_and_enabled(tmp_path, monkeypatch):
     monkeypatch.setattr(verticals, "get_config", lambda: None)
 
     config = load_config(tmp_path / "nonexistent.yaml")
-    assert set(config.sources) == {"linkedin", "indeed", "greenhouse", "lever", "ashby"}
+    assert set(config.sources) == {"jsearch", "linkedin", "indeed", "greenhouse", "lever", "ashby"}
     assert all(s.enabled for s in config.sources.values())
 
 
@@ -117,3 +117,50 @@ def test_the_cli_turns_a_bad_config_into_a_message_and_an_exit(tmp_path, monkeyp
     with pytest.raises(SystemExit) as e:
         orchestrator.main([])
     assert "ERROR: boom" in str(e.value)
+
+
+def _load_jsearch(tmp_path, block):
+    p = tmp_path / "jsearch.yaml"
+    p.write_text(yaml.dump({"jsearch": block}), encoding="utf-8")
+    return load_config(p).jsearch
+
+
+def test_jsearch_block_is_optional_and_has_no_default_queries(tmp_path):
+    js = load_config(tmp_path / "nonexistent.yaml").jsearch
+    assert (js.queries, js.daily_limit, js.monthly_limit) == ([], 8, 190)
+
+
+def test_jsearch_block_is_read(tmp_path):
+    js = _load_jsearch(tmp_path, {"queries": ["widgets"], "pages_per_query": 2,
+                                  "daily_limit": 4, "monthly_limit": 40})
+    assert (js.queries, js.pages_per_query, js.daily_limit, js.monthly_limit) == (
+        ["widgets"], 2, 4, 40)
+
+
+@pytest.mark.parametrize("block", [
+    None, [], {"query": ["typo"]}, {"queries": "widgets"}, {"queries": [" "]},
+    {"pages_per_query": 0}, {"daily_limit": -1}, {"monthly_limit": "190"},
+    {"daily_limit": True},
+])
+def test_bad_jsearch_block_is_rejected(tmp_path, block):
+    with pytest.raises(ValueError, match="jsearch"):
+        _load_jsearch(tmp_path, block)
+
+
+def test_hours_old_is_loaded_and_defaults_to_two_weeks(tmp_path):
+    p = tmp_path / "discovery.yaml"
+    p.write_text("sources:\n  indeed: {hours_old: 72}\n  linkedin: {enabled: true}\n", encoding="utf-8")
+    cfg = load_config(p)
+    assert cfg.sources["indeed"].hours_old == 72
+    assert cfg.sources["linkedin"].hours_old == 336
+
+
+@pytest.mark.parametrize("entry", [
+    "indeed: {hours_old: 0}", "indeed: {hours_old: true}",
+    "indeed: {hours_old: '72'}", "greenhouse: {hours_old: 72}",
+])
+def test_invalid_hours_old_raises(tmp_path, entry):
+    p = tmp_path / "discovery.yaml"
+    p.write_text(f"sources:\n  {entry}\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="hours_old"):
+        load_config(p)

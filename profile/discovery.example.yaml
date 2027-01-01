@@ -6,10 +6,22 @@ location_allowlist:
   # cities: ["Austin"]        # optional narrowing; empty/absent = all cities
 # Every source the loader accepts. An omitted key falls back to the code default
 # in src/discovery/config.py, so list them all to stay explicit.
+# linkedin and indeed also take hours_old (default 336). A shorter window finds
+# more fresh jobs, since each search stops at 100 results.
 sources:
+  jsearch:       {enabled: true,  pacing_seconds: 1}
   linkedin:      {enabled: true,  pacing_seconds: 3}
   indeed:        {enabled: true,  pacing_seconds: 2}
   greenhouse:    {enabled: true,  pacing_seconds: 1}
   lever:         {enabled: true,  pacing_seconds: 1}
   ashby:         {enabled: true,  pacing_seconds: 2}
+# Optional. JSearch needs JSEARCH_API_KEY in the environment or in .env, and is
+# skipped without it. Each page of each query costs one request.
+jsearch:
+  queries:
+    - "widget assembly consultant in United States"
+    - "gadget calibration specialist in United States"
+  pages_per_query: 1
+  daily_limit: 8
+  monthly_limit: 190
 raw_retention_days: 30

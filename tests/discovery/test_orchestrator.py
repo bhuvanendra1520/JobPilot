@@ -524,3 +524,19 @@ def test_ctrl_c_stops_the_boards_instead_of_waiting_for_them(paths, monkeypatch)
 
     assert ctx.stopped
     assert list((paths / "jobs" / "raw").glob("*.parquet")) == []
+
+
+def test_jsearch_is_registered_and_runs_right_after_manual(paths, monkeypatch):
+    assert "jsearch" in {s.name for s in orchestrator.get_sources()}
+    monkeypatch.setattr("src.discovery.orchestrator.load_config",
+                        lambda: _mock_config(jsearch=1, linkedin=1, indeed=1))
+    monkeypatch.setattr(orchestrator, "get_sources", lambda: [
+        _NamedSource(n) for n in ("indeed", "linkedin", "jsearch", "manual")])
+    _spy_cleaning(monkeypatch)
+
+    main([])
+
+    report = next((paths / "jobs" / "runs").glob("*.md")).read_text(encoding="utf-8")
+    order = [line.removeprefix("### Source: ") for line in report.splitlines()
+             if line.startswith("### Source: ")]
+    assert order == ["manual", "jsearch", "linkedin", "indeed"]

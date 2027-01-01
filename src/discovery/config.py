@@ -17,6 +17,7 @@ _SCHEMA_VERSION = 1
 class SourceConfig:
     enabled: bool
     pacing_seconds: float
+    hours_old: int = 336  # linkedin and indeed only: how far back to search
 
 @dataclass
 class LocationAllowlist:
@@ -25,18 +26,44 @@ class LocationAllowlist:
     cities: list[str] = field(default_factory=list)
 
 @dataclass
+class JSearchConfig:
+    queries: list[str] = field(default_factory=list)
+    pages_per_query: int = 1
+    daily_limit: int = 8
+    monthly_limit: int = 190
+
+@dataclass
 class DiscoveryConfig:
     schema_version: int = _SCHEMA_VERSION
     deadline_hours: float = 6.0
     location_allowlist: LocationAllowlist = field(default_factory=lambda: LocationAllowlist(["United States"]))
     sources: dict[str, SourceConfig] = field(default_factory=lambda: {
+        "jsearch": SourceConfig(True, 1.0),
         "linkedin": SourceConfig(True, 3.0),
         "indeed": SourceConfig(True, 2.0),
         "greenhouse": SourceConfig(True, 1.0),
         "lever": SourceConfig(True, 1.0),
         "ashby": SourceConfig(True, 2.0),
     })
+    jsearch: JSearchConfig = field(default_factory=JSearchConfig)
     raw_retention_days: int = 30
+
+def _parse_jsearch(block) -> JSearchConfig:
+    if not isinstance(block, dict):
+        raise ValueError("jsearch must be a mapping")
+    minimums = {"pages_per_query": 1, "daily_limit": 0, "monthly_limit": 0}
+    unknown = set(block) - {"queries", *minimums}
+    if unknown:
+        raise ValueError(f"Unknown jsearch key: {', '.join(sorted(map(str, unknown)))}")
+    queries = block.get("queries", [])
+    if not isinstance(queries, list) or not all(
+            isinstance(q, str) and q.strip() for q in queries):
+        raise ValueError("jsearch.queries must be a list of non-empty strings")
+    for key, minimum in minimums.items():
+        # type(), not isinstance: YAML `true` is an int to isinstance.
+        if key in block and (type(block[key]) is not int or block[key] < minimum):
+            raise ValueError(f"jsearch.{key} must be a whole number, {minimum} or more")
+    return JSearchConfig(**block)
 
 def load_config(path: Path | None = None) -> DiscoveryConfig:
     try:
@@ -67,7 +94,7 @@ def load_config(path: Path | None = None) -> DiscoveryConfig:
     cfg.schema_version = _SCHEMA_VERSION
 
     if "sources" in data:
-        allowed_sources = {"linkedin", "indeed", "greenhouse", "lever", "ashby"}
+        allowed_sources = {"jsearch", "linkedin", "indeed", "greenhouse", "lever", "ashby"}
         for k, v in data["sources"].items():
             if k not in allowed_sources:
                 raise ValueError(f"Unknown source key: {k}")
@@ -75,6 +102,15 @@ def load_config(path: Path | None = None) -> DiscoveryConfig:
                 enabled=bool(v.get("enabled", True)),
                 pacing_seconds=float(v.get("pacing_seconds", 1.0))
             )
+            if "hours_old" in v:
+                if k not in ("linkedin", "indeed"):
+                    raise ValueError(f"sources.{k} does not support hours_old")
+                if type(v["hours_old"]) is not int or v["hours_old"] < 1:
+                    raise ValueError(f"sources.{k}.hours_old must be a whole number, 1 or more")
+                cfg.sources[k].hours_old = v["hours_old"]
+
+    if "jsearch" in data:
+        cfg.jsearch = _parse_jsearch(data["jsearch"])
 
     if "location_allowlist" in data:
         loc = data["location_allowlist"]

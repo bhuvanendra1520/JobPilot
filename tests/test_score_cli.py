@@ -1,13 +1,15 @@
 import argparse
+import dataclasses
 import json
 from pathlib import Path
 
 import pandas as pd
 import pytest
 
-from src import score_cli, shortlist
+from src import score_cli, shortlist, verticals
 from src.discovery.cleaning import CLEAN_COLUMNS
 from src.score_cli import coverage, judge_ranges, split_by_vertical
+from src.scoring_io import merge_scores
 
 
 def _write_jsonl(path, rows):
@@ -529,6 +531,21 @@ class TestCmdRender:
         assert not (tmp_path / "shortlist").exists()
         score_cli.main(["render", "--today", "2026-08-06"])
         assert (tmp_path / "shortlist").is_dir()
+
+    def test_counts_only_scored_rows_still_in_clean(self, tmp_path, monkeypatch):
+        self._setup(tmp_path, monkeypatch)
+        merge_scores(tmp_path / "scored.parquet",
+                     [_score("aaaaaaaa"), _score("bbbbbbbb")], scored_by_model="t")
+        score_cli.main(["render", "--today", "2026-08-06"])
+        body = (tmp_path / "shortlist" / "2026-08-06.md").read_text(encoding="utf-8")
+        assert "(1 of 1 scored" in body
+
+    def test_applies_the_configured_age_limit(self, tmp_path, monkeypatch, cfg):
+        self._setup(tmp_path, monkeypatch)
+        verticals.set_config(dataclasses.replace(cfg, shortlist_max_age_days=2))
+        score_cli.main(["render", "--today", "2026-08-06"])
+        body = (tmp_path / "shortlist" / "2026-08-06.md").read_text(encoding="utf-8")
+        assert "Posted in the last 2 day(s) only." in body
 
 
 class TestCheckCoverageExitCode:

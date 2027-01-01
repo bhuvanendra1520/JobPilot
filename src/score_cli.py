@@ -322,10 +322,14 @@ def _cmd_prepare(args: argparse.Namespace) -> int:
 
 def _cmd_render(args: argparse.Namespace) -> int:
     cfg = verticals.get_config()
-    result = compute_shortlist(SCORED, CLEAN, PIPELINE)
-    n_scored = len(pd.read_parquet(SCORED)) if SCORED.exists() else 0
-    n_clean = len(pd.read_parquet(CLEAN))
-    date_str = args.today or date.today().isoformat()
+    today = date.fromisoformat(args.today) if args.today else date.today()
+    result = compute_shortlist(SCORED, CLEAN, PIPELINE, today=today,
+                               max_age_days=cfg.shortlist_max_age_days)
+    clean_ids = pd.read_parquet(CLEAN)["job_id"]
+    n_clean = len(clean_ids)
+    n_scored = (int(pd.read_parquet(SCORED)["job_id"].isin(clean_ids).sum())
+                if SCORED.exists() else 0)
+    date_str = today.isoformat()
     md = render_shortlist_markdown(result, cfg, date_str, n_scored, n_clean)
 
     out_dir = SHORTLIST

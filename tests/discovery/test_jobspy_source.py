@@ -19,6 +19,7 @@ class _Ctx:
     def __init__(self, cfg, countries=("United States",), deadline_after=None):
         class Src:
             pacing_seconds = 0.0
+            hours_old = 72
         self.config = type("Config", (), {
             "sources": {"linkedin": Src, "indeed": Src},
             "location_allowlist": type("L", (), {"countries": list(countries)}),
@@ -47,7 +48,10 @@ def _no_sleep(monkeypatch):
     monkeypatch.setattr(jobspy_source.time, "sleep", lambda _: None)
 
 
-def test_queries_every_term_location_and_remote_flag(cfg, monkeypatch):
+@pytest.mark.parametrize("source,flags", [
+    (IndeedSource, {False}), (LinkedinSource, {False, True})])
+def test_queries_every_term_location_and_supported_remote_flag(
+        cfg, monkeypatch, source, flags):
     seen = []
 
     def fake_scrape(**kw):
@@ -55,14 +59,22 @@ def test_queries_every_term_location_and_remote_flag(cfg, monkeypatch):
         return _df()
 
     monkeypatch.setattr(jobspy_source, "scrape_jobs", fake_scrape)
-    IndeedSource().fetch(_Ctx(cfg, countries=("United States", "Canada")))
+    source().fetch(_Ctx(cfg, countries=("United States", "Canada")))
 
     terms = {t for t, _, _ in seen}
-    expected_terms = {t for v in cfg.verticals.values() for t in v.search_terms}
+    expected_terms = {t for v in cfg.verticals.values() for t in
+                      (v.linkedin_terms if source is LinkedinSource else v.search_terms)}
     assert terms == expected_terms
-    # Every term is queried against both locations and both remote flags.
-    assert len(seen) == len(expected_terms) * 2 * 2
-    assert {r for _, _, r in seen} == {False, True}
+    assert len(seen) == len(expected_terms) * 2 * len(flags)
+    assert {r for _, _, r in seen} == flags
+
+
+def test_search_window_comes_from_the_source_config(cfg, monkeypatch):
+    seen = []
+    monkeypatch.setattr(jobspy_source, "scrape_jobs",
+                        lambda **kw: seen.append(kw["hours_old"]) or _df())
+    IndeedSource().fetch(_Ctx(cfg))
+    assert set(seen) == {72}
 
 
 def test_linkedin_uses_linkedin_terms_and_fetches_descriptions(cfg, monkeypatch):
@@ -100,7 +112,7 @@ def test_one_failing_term_does_not_lose_the_others(cfg, monkeypatch):
 
     monkeypatch.setattr(jobspy_source, "scrape_jobs", fake_scrape)
     res = IndeedSource().fetch(_Ctx(cfg))
-    assert len(res.errors) == 2          # one location x both remote flags
+    assert len(res.errors) == 1
     assert all(doomed in e and "429 rate limited" in e for e in res.errors)
     assert res.rows                       # the surviving terms still produced rows
 

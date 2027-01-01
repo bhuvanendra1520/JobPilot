@@ -1219,3 +1219,85 @@ def test_compound_classified_titles_survive_the_title_gate(cfg):
     assert "Cog Learning Platform Engineer" in titles
     # ...but a bare "Cog Learning" title is still out-of-lane by charter.
     assert "Cog Learning Engineer" not in titles
+
+
+# ---------- step 8b: merge_reposts ----------
+
+_REPOST_JD = "Assemble widgets with care. " * 40
+
+
+def _repost_rows(*overrides, first_seen=None):
+    df = _clean_df([
+        {"title_normalized": "widget engineer", "location": "Boston, MA",
+         "jd_text": _REPOST_JD, "source": "indeed", **o} for o in overrides])
+    seen = first_seen or ["2026-06-06"] * len(df)
+    ledger = pd.DataFrame({"job_id": df["job_id"], "first_seen": pd.to_datetime(seen),
+                           "last_score": float("nan")})
+    return df, ledger
+
+
+def _kept_companies(df, ledger):
+    return set(cleaning.merge_reposts(df, ledger)[0]["company_normalized"])
+
+
+def test_merge_reposts_keeps_the_non_aggregator_and_reports_the_drop():
+    df, ledger = _repost_rows(
+        {"company_normalized": "a careers site", "source": "jsearch"},
+        {"company_normalized": "acme", "jd_text": _REPOST_JD.replace(". ", ".\n* ")})
+    out, report = cleaning.merge_reposts(df, ledger)
+    assert list(out["company_normalized"]) == ["acme"]
+    assert len(report) == 1 and "a careers site" in report[0]
+
+
+def test_merge_reposts_prefers_the_row_seen_first():
+    df, ledger = _repost_rows(
+        {"company_normalized": "acme"}, {"company_normalized": "beta"},
+        first_seen=["2026-06-06", "2026-06-01"])
+    assert _kept_companies(df, ledger) == {"beta"}
+
+
+def test_merge_reposts_never_drops_tracked_or_manual_rows():
+    df, ledger = _repost_rows(
+        {"company_normalized": "acme", "already_seen": True},
+        {"company_normalized": "beta", "already_seen": True},
+        {"company_normalized": "gamma", "source": "manual"},
+        {"company_normalized": "delta"},
+        first_seen=["2026-06-06", "2026-06-06", "2026-06-06", "2026-06-01"])
+    assert _kept_companies(df, ledger) == {"acme", "beta", "gamma"}
+
+
+@pytest.mark.parametrize("difference", [
+    {"location": "Austin, TX"},
+    {"title_normalized": "senior widget engineer"},
+    {"jd_text": _REPOST_JD + "Based on the night shift."},
+])
+def test_merge_reposts_keeps_rows_that_differ(difference):
+    df, ledger = _repost_rows(
+        {"company_normalized": "acme"}, {"company_normalized": "beta", **difference})
+    assert _kept_companies(df, ledger) == {"acme", "beta"}
+
+
+@pytest.mark.parametrize("shared", [{"location": ""}, {"jd_text": "x" * 250}])
+def test_merge_reposts_needs_a_location_and_a_real_description(shared):
+    df, ledger = _repost_rows(
+        {"company_normalized": "acme", **shared}, {"company_normalized": "beta", **shared})
+    assert _kept_companies(df, ledger) == {"acme", "beta"}
+
+
+def test_run_does_not_let_a_repost_outlive_the_expired_original(tmp_path):
+    row = {"site": "indeed", "title": "Widget Functional Consultant",
+           "location": "Boston, MA", "description": _REPOST_JD}
+    kwargs = dict(clean_dir=tmp_path / "jobs", runs_dir=tmp_path / "jobs" / "runs",
+                  pipeline_dir=tmp_path / "pipeline")
+    raw_dir = _make_raw_parquet(tmp_path, [{**row, "company": "Zeta"}])
+    first = cleaning.run(run_id="2026-06-06_1000", raw_dir=raw_dir,
+                         today=pd.Timestamp("2026-06-06"), **kwargs)
+    assert len(first) == 1
+    later = pd.Timestamp("2026-06-26")
+    _make_raw_parquet(tmp_path, [
+        {**row, "company": c, "date_posted": later, "scraped_date": later}
+        for c in ("Zeta", "Acme")], run_id="2026-06-26_1000")
+    out = cleaning.run(run_id="2026-06-26_1000", raw_dir=raw_dir, today=later, **kwargs)
+    assert out.empty
+    report = (tmp_path / "jobs" / "runs" / "2026-06-26_1000.md").read_text(encoding="utf-8")
+    assert "### Reposts merged" in report

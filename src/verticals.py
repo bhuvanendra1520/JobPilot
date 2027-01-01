@@ -61,6 +61,7 @@ class VerticalsConfig:
     verticals: dict[str, Vertical]  # insertion order == config order
     classifier_rules: tuple[tuple[str, "ClassifierRule"], ...]
     out_of_lane_reasoning: str
+    shortlist_max_age_days: int | None = None  # None = no age limit
 
     @property
     def names(self) -> tuple[str, ...]:
@@ -204,6 +205,21 @@ def _parse_vertical(name: str, raw: dict, path: Path) -> Vertical:
     )
 
 
+def _parse_shortlist_max_age(raw, path: Path) -> int | None:
+    """Optional top-level `shortlist:` block."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise _fail(path, "shortlist must be a mapping")
+    unknown = set(raw) - {"max_age_days"}
+    if unknown:
+        raise _fail(path, f"shortlist has unknown key(s): {sorted(map(str, unknown))}")
+    days = raw.get("max_age_days")
+    if days is not None and (type(days) is not int or days < 0):
+        raise _fail(path, "shortlist.max_age_days must be an integer >= 0")
+    return days
+
+
 def load_verticals(path: Path | None = None) -> VerticalsConfig:
     """Parse and validate the vertical registry. Raises FileNotFoundError
     (with a pointer at the committed template) if the file is missing, and
@@ -269,6 +285,7 @@ def load_verticals(path: Path | None = None) -> VerticalsConfig:
         verticals=verticals,
         classifier_rules=tuple(rules),
         out_of_lane_reasoning=str(out_of_lane["reasoning"]),
+        shortlist_max_age_days=_parse_shortlist_max_age(data.get("shortlist"), p),
     )
 
 

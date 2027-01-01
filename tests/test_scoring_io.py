@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -1161,7 +1161,8 @@ def test_compute_shortlist_empty_when_no_scored(tmp_path):
     out = compute_shortlist(
         tmp_path / "nope.parquet", tmp_path / "nope.parquet", tmp_path / "nope",
     )
-    assert out == {"main": {"example_tertiary": [], "example_secondary": [], "example_primary": []}, "excluded": [], "suppressed": []}
+    assert out == {"main": {"example_tertiary": [], "example_secondary": [], "example_primary": []}, "excluded": [], "suppressed": [],
+                   "max_age_days": None, "too_old": 0, "undated": 0}
 
 
 def test_compute_shortlist_output_is_json_serialisable(tmp_path):
@@ -1189,6 +1190,79 @@ def test_compute_shortlist_preserves_keywords_to_mirror_as_list(tmp_path):
     assert kw == ["Widget Contract Management", "Source to Pay", "Doohickey"]
     # Anti-regression: NOT a single string of the array's repr
     assert not isinstance(kw, str)
+
+
+_LONG_JD = "Assemble widgets with care. " * 40
+
+
+def test_compute_shortlist_flags_reposts_and_possible_duplicates(tmp_path):
+    rows = [
+        {"job_id": "aaaaaaaa", "company": "Acme", "location": "Boston, MA",
+         "title_normalized": "widget engineer", "jd_text": _LONG_JD,
+         "posted_date": pd.Timestamp("2026-06-10")},
+        {"job_id": "bbbbbbbb", "company": "Acme Corporation", "location": "Austin, TX",
+         "title_normalized": "widget engineer", "jd_text": _LONG_JD,
+         "posted_date": pd.Timestamp("2026-06-04")},
+        {"job_id": "cccccccc", "title_normalized": "senior widget engineer",
+         "jd_text": _LONG_JD},
+    ]
+    scores = [_valid_score(job_id=r["job_id"], fit_score=80) for r in rows]
+    clean_p, scored_p, pipe_d = _setup_shortlist(tmp_path, rows, scores)
+    pd.DataFrame({"job_id": ["aaaaaaaa", "bbbbbbbb"],
+                  "first_seen": pd.Timestamp("2026-06-01"),
+                  "last_score": 80.0}).to_parquet(tmp_path / "seen.parquet")
+    out = compute_shortlist(scored_p, clean_p, pipe_d)["main"]["example_primary"]
+    by_id = {r["job_id"]: r for r in out}
+    assert by_id["aaaaaaaa"]["reposted"] is True
+    assert by_id["bbbbbbbb"]["reposted"] is False  # exactly at the gap
+    assert by_id["cccccccc"]["reposted"] is False  # never in the ledger
+    assert by_id["aaaaaaaa"]["possible_duplicates"] == ["`bbbbbbbb` Acme Corporation (Austin, TX)"]
+    assert by_id["cccccccc"]["possible_duplicates"] == []
+
+
+def test_compute_shortlist_ignores_scored_rows_gone_from_clean(tmp_path):
+    clean_p, scored_p, pipe_d = _setup_shortlist(
+        tmp_path, [{"job_id": "aaaaaaaa"}],
+        [_valid_score(job_id="aaaaaaaa"), _valid_score(job_id="bbbbbbbb")])
+    out = compute_shortlist(scored_p, clean_p, pipe_d)
+    assert [r["job_id"] for r in out["main"]["example_primary"]] == ["aaaaaaaa"]
+
+
+def test_render_shortlist_shows_repost_lines(cfg):
+    md = _render(cfg, {"example_primary": [_sl_row(
+        first_seen="2026-05-01T00:00:00", reposted=True,
+        possible_duplicates=["`bbbbbbbb` Acme Corporation (Austin, TX)"])]})
+    assert "- **first seen:** 2026-05-01 · **REPOSTED** with a newer date\n" in md
+    assert "- **possible duplicate of:** `bbbbbbbb` Acme Corporation (Austin, TX)\n" in md
+
+
+def _aged_shortlist(tmp_path, **kwargs):
+    dates = {"aaaaaaaa": "2026-06-10", "bbbbbbbb": "2026-06-08",
+             "cccccccc": "2026-06-07", "dddddddd": None}
+    rows = [{"job_id": j, "posted_date": pd.Timestamp(d) if d else pd.NaT}
+            for j, d in dates.items()]
+    scores = [_valid_score(job_id=j, fit_score=80) for j in dates]
+    clean_p, scored_p, pipe_d = _setup_shortlist(tmp_path, rows, scores)
+    return compute_shortlist(scored_p, clean_p, pipe_d,
+                             today=date(2026, 6, 10), **kwargs)
+
+
+def test_compute_shortlist_max_age_keeps_only_recent_dated_rows(tmp_path):
+    out = _aged_shortlist(tmp_path, max_age_days=2)
+    assert {r["job_id"] for r in out["main"]["example_primary"]} == {"aaaaaaaa", "bbbbbbbb"}
+    assert (out["too_old"], out["undated"]) == (1, 1)
+
+
+def test_compute_shortlist_has_no_age_limit_by_default(tmp_path):
+    out = _aged_shortlist(tmp_path)
+    assert len(out["main"]["example_primary"]) == 4
+
+
+def test_render_shortlist_reports_what_the_age_limit_hid(cfg):
+    md = render_shortlist_markdown(
+        {"main": {}, "max_age_days": 2, "too_old": 3, "undated": 1},
+        cfg, "2026-06-10", 10, 20)
+    assert "Posted in the last 2 day(s) only. Hidden: 3 older, 1 with no posting date." in md
 
 
 # ---------- render_shortlist_markdown ----------

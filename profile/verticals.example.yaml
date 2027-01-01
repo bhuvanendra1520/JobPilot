@@ -14,6 +14,10 @@
 schema_version: 1
 default_vertical: example_primary
 
+# Optional: show only jobs posted in the last N days. Omit for no limit.
+# shortlist:
+#   max_age_days: 2
+
 verticals:
   example_primary:
     display_name: Widget Engineering

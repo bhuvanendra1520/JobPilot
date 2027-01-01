@@ -9,6 +9,7 @@ import pytest
 
 from src import verticals
 from src.discovery import inbox, universe
+from src.discovery.sources import jsearch_source
 
 FIXTURE_PATH = Path(__file__).parent / "fixtures" / "verticals.yaml"
 
@@ -41,3 +42,11 @@ def isolate_inbox_path(monkeypatch, tmp_path):
     pending clip and discard its row into a tmp shard. Redirect for every test;
     tests that patch it explicitly still win."""
     monkeypatch.setattr(inbox, "INBOX", tmp_path / "inbox")
+
+
+@pytest.fixture(autouse=True)
+def isolate_jsearch(monkeypatch, tmp_path):
+    """Keep every test off the real API key and the real request count."""
+    monkeypatch.delenv(jsearch_source.KEY_NAME, raising=False)
+    monkeypatch.setattr(jsearch_source, "ENV_PATH", tmp_path / "jsearch.env")
+    monkeypatch.setattr(jsearch_source, "USAGE_PATH", tmp_path / "jsearch_usage.json")

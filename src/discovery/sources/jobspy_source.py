@@ -8,10 +8,11 @@ from src.discovery.schema import make_row
 
 # 100 over 50: A/B resolved, roughly doubled rows/run with no 429s.
 RESULTS_WANTED = 100
-HOURS_OLD = 336
 DESCRIPTION_FORMAT = "markdown"
 
 class JobSpySource(Source):
+    remote_flags: tuple[bool, ...] = (False, True)
+
     def fetch(self, ctx) -> SourceResult:
         rows = []
         errors = []
@@ -28,7 +29,7 @@ class JobSpySource(Source):
             terms = v.linkedin_terms if self.name == "linkedin" else v.search_terms
             for term in terms:
                 for location in locations:
-                    for is_remote in (False, True):
+                    for is_remote in self.remote_flags:
                         if ctx.deadline_reached():
                             return SourceResult(rows, report_lines, errors)
 
@@ -44,7 +45,7 @@ class JobSpySource(Source):
                                 location=location,
                                 is_remote=is_remote,
                                 results_wanted=RESULTS_WANTED,
-                                hours_old=HOURS_OLD,
+                                hours_old=ctx.config.sources[self.name].hours_old,
                                 country_indeed="usa",
                                 description_format=DESCRIPTION_FORMAT,
                                 linkedin_fetch_description=(self.name == "linkedin"),
@@ -76,3 +77,5 @@ class LinkedinSource(JobSpySource):
 
 class IndeedSource(JobSpySource):
     name = "indeed"
+    # jobspy ignores is_remote on Indeed when hours_old is set.
+    remote_flags = (False,)

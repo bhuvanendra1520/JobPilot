@@ -439,3 +439,20 @@ class TestClassifierRuleProtocol:
         returned None would still work — until something compared the result."""
         for _vertical, rule in cfg.classifier_rules:
             assert isinstance(rule.matches("Some Unrelated Title"), bool), rule
+
+
+class TestShortlistMaxAge:
+    def test_absent_block_means_no_limit(self, cfg):
+        assert cfg.shortlist_max_age_days is None
+
+    def test_value_is_loaded(self, tmp_path):
+        data = {**_load_raw(), "shortlist": {"max_age_days": 2}}
+        assert _write_and_load(tmp_path, data).shortlist_max_age_days == 2
+
+    @pytest.mark.parametrize("block", [
+        [], {"max_age_days": -1}, {"max_age_days": True},
+        {"max_age_days": "2"}, {"max_age": 2},
+    ])
+    def test_invalid_block_raises(self, tmp_path, block):
+        with pytest.raises(ValueError, match="shortlist"):
+            _write_and_load(tmp_path, {**_load_raw(), "shortlist": block})

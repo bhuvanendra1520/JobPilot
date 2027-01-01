@@ -37,16 +37,19 @@ docx renderer. You need Claude Code to run the interesting half.
 ## Pipeline
 
 1. **Discovery** (`uv run discover`) — deterministic, LLM-free scrape. Manual
-   clips in `inbox/*.md` → JobSpy (LinkedIn, Indeed) → Greenhouse/Lever/Ashby
-   JSON boards over `data/universe/*.csv`. Board and inbox rows are classified
-   into a lane by title at fetch time; unclassified rows are dropped.
+   clips in `inbox/*.md` → JSearch API (optional; needs `JSEARCH_API_KEY` in the
+   environment or `.env`) → JobSpy (LinkedIn, Indeed) → Greenhouse/Lever/Ashby
+   JSON boards over `data/universe/*.csv`. JSearch, board and inbox rows are
+   classified into a lane by title at fetch time; unclassified rows are dropped.
 2. **Cleaning** (automatic, at the end of every discovery run) — normalize,
    drop short/stale/out-of-area rows, dedupe (exact, then fuzzy at
-   `rapidfuzz.WRatio >= 90`), assign a stable `job_id`. Writes
+   `rapidfuzz.WRatio >= 90`), assign a stable `job_id`, merge the same posting
+   listed under different company names. Writes
    `jobs/clean.parquet`, the only discovery output anything downstream reads.
 3. **Scoring** (`/score`, `/rescore`) — parallel judge agents score each row
    against that lane's rubric and your resume, writing `jobs/scored.parquet`
-   and a dated shortlist in `shortlist/`. Deterministic pre-screens auto-skip
+   and a dated shortlist in `shortlist/`. Set `shortlist.max_age_days` in
+   `profile/verticals.yaml` to list only recent postings. Deterministic pre-screens auto-skip
    out-of-lane titles, per-lane disqualifiers and hard-ineligible sponsorship
    phrases before any judge sees the row.
 4. **Application material** (`/tailor`, `/cover-letter`, `/outreach`) — writes
