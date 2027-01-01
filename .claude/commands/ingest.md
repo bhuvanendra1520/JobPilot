@@ -35,13 +35,17 @@ test -f profile/scoring_rubric.md || { echo "ERROR: profile/scoring_rubric.md mi
 # or a second concurrent /ingest -- would lose its judged batches, and step 2
 # rebuilds clean.parquet wholesale, so two /ingest runs racing step 2 would
 # stomp each other's write. The lock covers steps 2-3; release it at the end
-# of step 3, on every exit path (including the two guard failures below).
-test -z "$(ls -A jobs/scored.staging 2>/dev/null)" || { echo "ERROR: jobs/scored.staging is non-empty -- a /score is in flight. Re-run /ingest after it finishes."; exit 1; }
+# of step 3, on every exit path (the guards below release it themselves).
+# Only batches or unjudged rows mean in flight: a dump with nothing to judge
+# leaves empty and already-merged files behind.
+test -z "$(find jobs/scored.staging \( -name 'batch_*.json' -o -name unscored.jsonl -size +0 \) 2>/dev/null)" || { echo "ERROR: jobs/scored.staging holds unmerged work -- a /score is in flight. Re-run /ingest after it finishes."; exit 1; }
 mkdir jobs/.ingest.lock 2>/dev/null || { echo "ERROR: another /ingest is in flight (jobs/.ingest.lock exists). Re-run /ingest after it finishes, or if a previous /ingest crashed before releasing it, remove jobs/.ingest.lock by hand."; exit 1; }
 # Step 2 writes into jobs/raw/ and rebuilds clean.parquet + the seen ledger, so
 # a discovery run -- including a resumed one -- must not be mid-flight. The
 # bracketed letters keep the pattern from matching this command line itself.
-pgrep -f 'discovery[.]orchestrato[r]|/discove[r]([ ]|$)' >/dev/null && { rmdir jobs/.ingest.lock; echo "ERROR: a discovery run is in flight. Re-run /ingest after it finishes."; exit 1; }
+if pgrep -f 'discovery[.]orchestrato[r]|/discove[r]([ ]|$)' >/dev/null; then
+  rmdir jobs/.ingest.lock; echo "ERROR: a discovery run is in flight. Re-run /ingest after it finishes."; exit 1
+fi
 ```
 
 If `resume` was requested (or implied), also — `tailor-prep`'s prereqs, which
@@ -50,7 +54,7 @@ would otherwise fail only after a fetch, a judge and a `scored.parquet` write:
 ```bash
 cd "$(git rev-parse --show-toplevel)" || exit 1
 for f in profile/bullets.md profile/de_ai_rules.yaml profile/skills_master.md profile/resume_template.docx; do
-  test -f "$f" || { echo "ERROR: $f missing -- /tailor needs it."; exit 1; }
+  test -f "$f" || { rmdir jobs/.ingest.lock; echo "ERROR: $f missing -- /tailor needs it."; exit 1; }
 done
 ```
 
@@ -58,7 +62,7 @@ If `cover-letter` was requested, also:
 
 ```bash
 cd "$(git rev-parse --show-toplevel)" || exit 1
-test -f profile/cover_letter_template.docx || { echo "ERROR: profile/cover_letter_template.docx missing -- /cover-letter needs it. Add it or drop the cover-letter token."; exit 1; }
+test -f profile/cover_letter_template.docx || { rmdir jobs/.ingest.lock; echo "ERROR: profile/cover_letter_template.docx missing -- /cover-letter needs it. Add it or drop the cover-letter token."; exit 1; }
 ```
 
 ## Step 2 — ingest the URL
@@ -68,10 +72,10 @@ uv run ingest-url "$1" --vertical "$2"
 ```
 
 On success it prints `job_id: <8-hex>` and `Ingested: <company> — <title>
-[<vertical>]`. **That printed vertical, not `$2`, is the row's lane for every
-later step**: a duplicate already in `clean.parquet` can win dedupe on a longer
-`jd_text` and keep its own vertical, url and source. If it differs from `$2`,
-use the printed one and say so in step 6.
+[<vertical>]`. **That printed vertical is the row's lane for every later step.**
+It should equal `$2`, even when a duplicate with a longer `jd_text` wins dedupe
+and keeps its own url and source. If it differs, use the printed one and say so
+in step 6.
 
 On exit 1, match the message. Step 1's lock guards steps 2-3 against a second
 concurrent `/ingest`; every `Stop` action below must release it first —
@@ -104,7 +108,7 @@ uv run python -m src.score_cli dump --job-id <job_id> --no-prescreen
 auto-skipping it, so it gets real subscores and `keywords_to_mirror`. Read
 `rows_to_score=` from the output:
 
-- `0` → the row is either already scored or absent from `clean.parquet`; the
+- `0` → the row is either already scored in this vertical or absent from `clean.parquet`; the
   dump cannot tell you which. Confirm before going on:
 
   ```bash

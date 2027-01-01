@@ -30,29 +30,10 @@ hardcode a vertical name, search term, or company. Those come only from
 **R7 and R10 are the only rule codes in this repo.** Every other rule is stated
 inline where it applies, by name (`NO-FAB`, `NO-DRIFT`) or in plain words.
 
-## Pipeline stages (data flow)
+## Pipeline
 
-1. **Discovery** (`src/discovery/`, CLI `discover`) — deterministic, LLM-free
-   overnight scrape. Sources in order: manual `inbox/*.md` clips → JobSpy
-   (LinkedIn + Indeed) → Greenhouse/Lever/Ashby JSON boards over
-   `data/universe/*.csv` + `profile/companies.yaml`. Board/inbox rows are
-   title-classified into a vertical at fetch time; unclassified rows dropped.
-   Always ends by running cleaning (try/finally), even after a crash/deadline.
-2. **Cleaning** (`src/discovery/cleaning.py`) — normalize, drop short/stale rows,
-   drop rows outside the location allowlist, dedupe (exact then rapidfuzz
-   WRatio ≥ 90), assign `job_id`, tag seen-ledger. Writes `jobs/clean.parquet` (the **only** discovery
-   output downstream reads) + `clean.preview.jsonl`.
-3. **Scoring** (`/score`, `/rescore`; plumbing in `src/prescreen.py` for the
-   deterministic pre-screens, `src/scoring_io.py` for parquet read/dump/merge/
-   prune, `src/shortlist.py` for compute+render, and `src/score_cli.py`) — LLM judges rows and writes `jobs/scored.parquet` +
-   `shortlist/<date>.md`. See below.
-4. **Application material** (`/tailor`, `/cover-letter`, `/outreach`) — generate
-   docx/pdf into `applications/<vertical>/<dir>/`; docx rendering via
-   `src/docx_render.py` (resume) and `src/docx_cover_letter.py`
-   (placeholder fill); text passes `src/lint.py`.
-5. **Tracking** (`/track`, `/standup`; plumbing in `src/state_io.py`,
-   `src/track_cli.py`) — one `pipeline/<job_id>/state.yaml` per role moving
-   through an 11-state machine.
+Discovery → cleaning → scoring → application material → tracking. Stage by
+stage: the Pipeline section of `README.md`.
 
 ### `job_id` is a content hash — treat it as load-bearing
 
@@ -89,26 +70,6 @@ is the single source of truth loader.
 > `tests/test_real_config_drift.py`, which skips when `profile/verticals.yaml`
 > is absent. Keep real strategy out of the fixtures; add real-config assertions
 > to the drift test instead, structurally (never pin a real term — it is committed).
-
-## Scoring architecture (`/score`)
-
-`/score` takes no arguments. It runs the deterministic `src.score_cli`
-subcommands in order — `prepare` → judges → `check-coverage` → `merge` →
-`render` — and fans out parallel Sonnet judge agents over per-vertical row
-ranges. It never judges a row itself, and its context stays counts-only — the one
-exception is the recovery path, where it reads and repairs the specific batch rows
-a corrupt-JSON or merge-validation error names.
-
-Judging is a **separate command file**, `score-judge.md`, spawned per range
-(`--range A-B --vertical V`). A judge reads lines A–B of
-`jobs/scored.staging/unscored_<vertical>.jsonl`, writes batch files, and never
-merges.
-
-A judge only picks rows from its assigned range — gaps/collisions are impossible by
-construction. Deterministic pre-screens (out-of-lane titles, per-vertical
-disqualifiers, `hard_ineligible` sponsorship phrases) auto-skip rows *before* any
-judge sees them. `/rescore` discards `scored.parquet` and re-judges the whole
-14-day window from scratch.
 
 ## State machine (`/track`)
 
@@ -151,45 +112,19 @@ uv run python scripts/scrub_example_templates.py  # strip Word metadata from the
 The user-facing workflow is the slash commands (`/onboarding`, `/score`,
 `/tailor`, `/cover-letter`, `/outreach`, `/track`, `/standup`, `/new-vertical`,
 `/suggest-synonyms`, `/rescore`, `/no_ai_slop`, `/ingest`), defined in
-`.claude/commands/*.md`. `score-judge.md` also lives there but is spawned by
-`/score`, never invoked directly. `/ingest <url> <vertical> [resume]
+`.claude/commands/*.md`. `score-judge.md` also lives there but is spawned by `/score`,
+`/rescore` and `/ingest`, never invoked directly. `/ingest <url> <vertical> [resume]
 [cover-letter]` is the single-URL fast path: it chains `ingest-url` → a
 one-row `score dump --job-id --no-prescreen` + one judge → `/tailor` →
 `/cover-letter`, spawning the existing commands rather than reimplementing
 them, and stops at `saved` because `/track` alone writes transitions. `.claude/shared/` holds the includes several
 commands read: `no_fab.md` (defines `NO-FAB`, `NO-DRIFT`, `REPHRASE-LICENSE`,
 `SKILLS-SOURCE`), `lint_loop.md` (the rewrite-loop attempt cap), and
-`render_pdf.md` (the docx->pdf block). There is no
-`extract` module in `src/`, and no LLM *judging* in `src/` — but the deterministic
+`render_pdf.md` (the docx->pdf block). There is
+no LLM *judging* in `src/` — but the deterministic
 plumbing each command leans on does live there (e.g. `src/tailor_cli.py` for
 `/tailor`'s prereqs/row-load/output-dir and jd_snapshot; the tailoring itself
 stays in the command session).
-
-## New-user templates (`profile/*.example.*`)
-
-Every `profile/` input a command or module reads must be either committed
-outright or shipped as a `.example` template beside it.
-`tests/test_profile_templates.py` derives that list by scanning
-`.claude/**/*.md`, `src/**/*.py` and `scripts/*.sh` for `profile/` references, so
-wiring in a new profile file fails the suite until it has a template. Excluded:
-committed defaults (`de_ai_rules.yaml`, `sponsorship_rules.yaml`), the
-`example_*` lane dirs, and dotfiles (runtime state a command writes, e.g.
-`profile/.onboarding.md`).
-
-Template content lives in the fictional widget/gizmo/sprocket/cog world of the
-`example_*` lanes, and the ids must resolve: the `SKILL-*` ids those lanes name
-in their Skills layouts must exist in `skills_master.example.md`, and every
-`evidence:` reference must point at a bullet in `bullets.example.md`. Tests
-enforce both directions.
-
-`profile/*.example.docx` are the only tracked binaries, allowlisted **by name**
-in `pii_scan.sh` (never by glob) with `tests/test_example_templates.py` standing
-in for the text scan the gate skips. They are hand-authored in Word; every
-save stamps the editor's name into the document metadata, so run
-`scripts/scrub_example_templates.py` afterwards. `--check` exits 1 if either
-file still needs it.
-
-`/onboarding` is the interview that fills all of it in.
 
 ## The PII gate
 

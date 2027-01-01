@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 
 from src.discovery.orchestrator import main
-from src.discovery import orchestrator
+from src.discovery import inbox, orchestrator
 from src.discovery.schema import make_row
 from src.discovery.sources.base import SourceResult
 
@@ -105,6 +105,35 @@ def test_crashing_source_does_not_stop_later_sources(tmp_path, monkeypatch):
     assert "in fetch" in report
     # The finally still rebuilt clean.parquet from the surviving shards.
     assert (tmp_path / "jobs" / "clean.parquet").exists()
+
+def test_inbox_clip_reaches_clean_with_its_chosen_lane(tmp_path, monkeypatch):
+    """The real inbox source against the real frame check: reading a clip moves
+    it out of inbox/, so a rejected frame would lose it."""
+    for name, path in {"REPO_ROOT": tmp_path, "JOBS_RAW": tmp_path / "jobs" / "raw",
+                       "JOBS_RUNS": tmp_path / "jobs" / "runs",
+                       "JOBS_ROOT": tmp_path / "jobs",
+                       "PIPELINE": tmp_path / "pipeline"}.items():
+        monkeypatch.setattr(orchestrator, name, path)
+    monkeypatch.setattr(inbox, "INBOX", tmp_path / "inbox")
+    (tmp_path / "inbox").mkdir()
+    (tmp_path / "inbox" / "clip.md").write_text(
+        "---\ncompany: Acme AI\ntitle: Widget Engineer\nurl: https://x/1\n"
+        "vertical: example_secondary\n---\n" + "duties " * 60, encoding="utf-8")
+
+    class MockConfig:
+        deadline_hours = 6.0
+        sources = {}
+        location_allowlist = None
+        raw_retention_days = 30
+
+    monkeypatch.setattr("src.discovery.orchestrator.load_config", lambda: MockConfig())
+    monkeypatch.setattr(orchestrator, "get_sources", lambda: [inbox.InboxSource()])
+
+    main([])
+
+    clean = pd.read_parquet(tmp_path / "jobs" / "clean.parquet")
+    assert clean["vertical"].tolist() == ["example_secondary"]
+
 
 def test_zero_rows_writes_audit_parquet(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestrator, "REPO_ROOT", tmp_path)

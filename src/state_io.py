@@ -204,6 +204,8 @@ def append_tailored_dir(state_path: Path, dir_name: str,
                          *, now: datetime | None = None) -> dict:
     """Append dir_name to tailored_dirs[] (/tailor's mutation).
     Idempotent: appending the same dir twice keeps a single entry."""
+    if not dir_name:
+        raise ValueError("dir_name must be non-empty")
     data = load_state(state_path)
     if data is None:
         raise ValueError(
@@ -224,6 +226,8 @@ def append_cover_letter(state_path: Path, dir_name: str,
     """Append dir_name to cover_letters[] (/cover-letter's mutation,
     the same side-list pattern as append_tailored_dir).
     Idempotent: appending the same dir twice keeps a single entry."""
+    if not dir_name:
+        raise ValueError("dir_name must be non-empty")
     data = load_state(state_path)
     if data is None:
         raise ValueError(

@@ -6,19 +6,26 @@ from pathlib import Path
 import pandas as pd
 from src.discovery import cleaning
 from src.discovery.sources.base import Source, SourceResult
-from src import paths
+from src import paths, verticals
 
 log = logging.getLogger(__name__)
 
 REPO_ROOT = paths.REPO_ROOT
 INBOX = REPO_ROOT / "inbox"
 
+# Optional frontmatter: read as text, or passed through as a scalar.
+_TEXT_FIELDS = ("location", "url_direct", "salary_currency", "employment_type",
+                "seniority", "vertical")
+_SCALAR_FIELDS = ("posted_date", "salary_min", "salary_max", "remote")
+
+
 def parse_inbox_file(path: Path) -> dict | None:
     """Parse one manual JD clip. Returns a JobSpy-shaped row dict, or None on
-    malformed (missing required frontmatter field, bad YAML, unclosed fence)."""
+    malformed (missing required frontmatter field, a list or mapping where one
+    value belongs, bad YAML, unclosed fence, not UTF-8)."""
     try:
         text = path.read_text(encoding="utf-8")
-    except OSError as e:
+    except (OSError, UnicodeDecodeError) as e:
         log.error("Unreadable inbox file %s: %s", path, e)
         return None
     if not text.startswith("---"):
@@ -30,7 +37,7 @@ def parse_inbox_file(path: Path) -> dict | None:
         return None
     try:
         meta = yaml.safe_load(parts[1]) or {}
-    except yaml.YAMLError as e:
+    except (yaml.YAMLError, ValueError) as e:  # ValueError: impossible dates
         log.error("Inbox %s YAML error: %s", path.name, e)
         return None
     if not isinstance(meta, dict):
@@ -41,14 +48,27 @@ def parse_inbox_file(path: Path) -> dict | None:
         if not isinstance(v, str) or not v.strip():
             log.error("Inbox %s missing required field: %s", path.name, required)
             return None
+    for field in _TEXT_FIELDS + _SCALAR_FIELDS:
+        v = meta.get(field)
+        if isinstance(v, (list, dict)):
+            log.error("Inbox %s field %s must be a single value", path.name, field)
+            return None
+        if field in _TEXT_FIELDS and v is not None:
+            meta[field] = str(v).strip()
     body = parts[2].lstrip("\n")
     title = meta["title"].strip()
-    vertical = meta.get("vertical") or cleaning.classify_vertical_from_title(title)
+    vertical = meta.get("vertical") or ""
+    if vertical and vertical not in verticals.get_config().verticals:
+        log.warning("Inbox %s vertical %r is not configured; using the title instead",
+                    path.name, vertical)
+        vertical = ""
+    set_by = "user" if vertical else ""
+    vertical = vertical or cleaning.classify_vertical_from_title(title)
     return {
         "site": "manual",
         "company": meta["company"].strip(),
         "title": title,
-        "location": (meta.get("location") or "").strip(),
+        "location": meta.get("location") or "",
         "job_url": meta["url"].strip(),
         "job_url_direct": meta.get("url_direct") or meta["url"].strip(),
         "description": body,
@@ -60,6 +80,7 @@ def parse_inbox_file(path: Path) -> dict | None:
         "job_type": meta.get("employment_type") or "",
         "job_level": meta.get("seniority") or "",
         "vertical": vertical,
+        "vertical_set_by": set_by,
     }
 
 
@@ -67,6 +88,7 @@ def ingest_inbox(inbox_dir: Path | None = None) -> tuple[pd.DataFrame, dict]:
     """Read inbox_dir/*.md (skipping .processed/ and .malformed/).
     Valid clips become DataFrame rows + move to .processed/.
     Malformed clips move to .malformed/ with a stderr log.
+    Every clip is parsed before any is moved, so a crash consumes none.
     inbox_dir defaults to INBOX, resolved at call time so patching it takes;
     both destinations derive from it, so a passed-in dir is self-contained."""
     inbox_dir = INBOX if inbox_dir is None else inbox_dir
@@ -76,8 +98,8 @@ def ingest_inbox(inbox_dir: Path | None = None) -> tuple[pd.DataFrame, dict]:
     malformed_dir = inbox_dir / ".malformed"
     rows: list[dict] = []
     processed = malformed = 0
-    for md in sorted(inbox_dir.glob("*.md")):
-        parsed = parse_inbox_file(md)
+    clips = [(md, parse_inbox_file(md)) for md in sorted(inbox_dir.glob("*.md"))]
+    for md, parsed in clips:
         if parsed is None:
             malformed_dir.mkdir(parents=True, exist_ok=True)
             md.rename(malformed_dir / md.name)

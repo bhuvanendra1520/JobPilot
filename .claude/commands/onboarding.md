@@ -1,5 +1,5 @@
 ---
-description: Set up your own copy of the pipeline in about half an hour — profile files, your first vertical, discovery config, and the two Word templates. Resumable: re-run to continue where you left off. Also runs as a setup audit on an existing install.
+description: 'Set up your own copy of the pipeline in about half an hour — profile files, your first vertical, discovery config, and the two Word templates. Resumable: re-run to continue where you left off. Also runs as a setup audit on an existing install.'
 model: opus
 effort: high
 allowed-tools:

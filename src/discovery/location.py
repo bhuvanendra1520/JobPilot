@@ -85,6 +85,47 @@ for city in sorted(CITIES.values(), key=lambda x: x.get('population', 0), revers
     if country:
         FOREIGN_CITIES[folded] = country
 
+# Every country that has a city of this (folded) name, whatever its size.
+CITY_COUNTRIES: dict[str, set[str]] = {}
+for city in CITIES.values():
+    CITY_COUNTRIES.setdefault(_fold(city['name']), set()).add(
+        CC_TO_COUNTRY.get(city['countrycode'], ""))
+
+_LIST_SEPARATOR_RE = re.compile(r"[;/|]|\b(?:or|and)\b")
+_PLACE_BREAK_RE = re.compile(r",|\s[-\u2013\u2014]\s")
+_WORK_MODE_RE = re.compile(r"\b(?:remote|hybrid|on-?site)\b")
+
+# Foreign regions whose name is, or contains, a US city's.
+_NAMESAKE_REGIONS = frozenset({"ontario", "victoria", "british columbia"})
+
+
+def _names_one_foreign_place(text_lower: str, country: str, country_name: str,
+                             us_names: set[str]) -> bool:
+    """True when the string is one place in the foreign country it names, so its
+    US-namesake cities are not US options: "Dublin, Ireland", "Toronto, Ontario,
+    Canada". A list of places is never one place: "Boston, London, United Kingdom"."""
+    if not us_names:
+        return True
+    rest = re.sub(r"\b" + re.escape(country_name) + r"\b", " ", text_lower)
+    rest = _WORK_MODE_RE.sub(" ", rest)
+    if _LIST_SEPARATOR_RE.search(rest):
+        return False
+    places = [p for p in (x.strip(" .()") for x in _PLACE_BREAK_RE.split(rest)) if p]
+    if not 1 <= len(places) <= 2:
+        return False
+    city = places[0]
+    if len(places) == 2:
+        region = places[1]
+        if region not in _NAMESAKE_REGIONS and city not in region:
+            # A second city, here or in the US, makes this a list.
+            if country in CITY_COUNTRIES.get(_fold(region), ()):
+                return False
+            if any(re.search(r"\b" + re.escape(n) + r"\b", region) for n in us_names):
+                return False
+    return all(country in CITY_COUNTRIES.get(_fold(n), ())
+               for n in us_names if re.search(r"\b" + re.escape(n) + r"\b", city))
+
+
 def parse_location(raw: str) -> LocationParse:
     if not raw:
         return LocationParse("", "", "", False)
@@ -150,6 +191,14 @@ def parse_location(raw: str) -> LocationParse:
     for canon, name in country_match_name.items():
         if ' ' not in name and name in city_words:
             found_countries.discard(canon)
+
+    # A lone, explicitly named foreign country outranks US-namesake cities.
+    if len(found_countries) == 1 and not found_states:
+        country = next(iter(found_countries))
+        if (country != "United States" and country in country_match_name
+                and _names_one_foreign_place(
+                    text_lower, country, country_match_name[country], found_city_names)):
+            return LocationParse(country, "", "", remote)
 
     # Reconcile. A US state or city implies the country.
     if found_states or found_city_names:

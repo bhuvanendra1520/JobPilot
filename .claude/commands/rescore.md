@@ -39,10 +39,13 @@ merge them here.
 - Continuing an interrupted `/rescore`? Run plain `/score` instead.
 - Otherwise: proceed — the dump below clears them.
 
-`--check` stops after the dump below with counts. `--vertical <name>`
+`--check` stops after the dump and split below with counts. `--vertical <name>`
 scopes the re-judge to one vertical.
 
 **Full rescore (no `--vertical`):**
+
+With `--check`, skip the `rm`: it would throw away every judgment just to print
+counts. The dump still clears staging and re-stamps pre-screened rows.
 
 ```bash
 rm -f jobs/scored.parquet

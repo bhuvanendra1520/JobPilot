@@ -439,6 +439,16 @@ def test_append_cover_letter_requires_existing_state(tmp_path):
         append_cover_letter(p, "d1")
 
 
+@pytest.mark.parametrize("append", [append_tailored_dir, append_cover_letter])
+def test_append_dir_rejects_empty_name(tmp_path, append):
+    p = state_path_for(tmp_path / "pipeline", "aaaaaaaa")
+    transition(p, "saved", initial_fields=_initial())
+    before = load_state(p)
+    with pytest.raises(ValueError, match="non-empty"):
+        append(p, "")
+    assert load_state(p) == before
+
+
 def test_append_cover_letter_bumps_last_touch_only(tmp_path):
     """R10: /cover-letter may append to a side list but must never transition."""
     p = state_path_for(tmp_path / "pipeline", "aaaaaaaa")

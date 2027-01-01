@@ -9,6 +9,7 @@ Operations execute in this exact step order:
      career-board sources exempt — board presence is the liveness signal
   3b. Drop rows outside the location allowlist
   4. Exact dedupe on (company_normalized, title_normalized), longest jd_text wins
+     (the newest manual add still decides the vertical)
   5. Near dedupe within company via rapidfuzz.WRatio >= 90, longest jd_text wins
   6. job_id = sha1(company_normalized|title_normalized)[:8]
      url and jd_text deliberately excluded so job_id is stable across re-scrapes.
@@ -268,12 +269,25 @@ def filter_and_canonicalize_location(df: pd.DataFrame, cfg) -> pd.DataFrame:
 # ---------------------------------------------------------------------
 
 def exact_dedupe(df: pd.DataFrame) -> pd.DataFrame:
+    """Keep the longest jd_text per (company, title). The newest lane the
+    user chose sets the survivor's vertical, so re-ingesting with a corrected lane
+    takes effect; a lane guessed from the title, or not configured, never does.
+    Relies on rows arriving oldest shard first, as load_raw_window returns them."""
     if df.empty:
         return df.copy()
     df = df.copy()
+    keys = ["company_normalized", "title_normalized"]
+    if {"vertical", "vertical_set_by"} <= set(df.columns):
+        manual = df[(df["vertical_set_by"] == "user")
+                    & df["vertical"].isin(list(verticals.get_config().verticals))]
+        chosen = manual.drop_duplicates(subset=keys, keep="last").set_index(keys)["vertical"]
+        if not chosen.empty:
+            override = pd.Series(
+                chosen.reindex(pd.MultiIndex.from_frame(df[keys])).to_numpy(), index=df.index)
+            df["vertical"] = override.where(override.notna(), df["vertical"])
     df["_jd_len"] = df["jd_text"].fillna("").astype(str).str.len()
     df = df.sort_values("_jd_len", ascending=False, kind="stable")
-    df = df.drop_duplicates(subset=["company_normalized", "title_normalized"], keep="first")
+    df = df.drop_duplicates(subset=keys, keep="first")
     return df.drop(columns="_jd_len")
 
 
@@ -496,6 +510,7 @@ def project_raw(df: pd.DataFrame) -> pd.DataFrame:
         "salary_currency": "", "employment_type": "", "seniority_raw": "",
         "location": "", "source": "", "ingested_run_id": "",
         "company": "", "title": "", "jd_text": "", "url": "", "vertical": "",
+        "vertical_set_by": "",
     }
     for col, default in string_defaults.items():
         if col not in df.columns:

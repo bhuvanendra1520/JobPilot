@@ -1,5 +1,5 @@
 ---
-description: Generate an outreach draft (recruiter / referral / alumni) for a specific job_id. Per-channel OPT disclosure and length defaults. Fully linted with outreach_only banned phrases. HARD-REFUSES if profile/voice_samples.md is missing or empty.
+description: Generate an outreach draft (recruiter / referral / alumni) for a specific job_id. Per-channel work-authorization disclosure and length defaults. Fully linted with outreach_only banned phrases. HARD-REFUSES if profile/voice_samples.md is missing or empty.
 model: sonnet
 effort: medium
 allowed-tools:
@@ -97,18 +97,23 @@ Read:
 - `profile/voice_samples.md` -- the voice baseline (NOT templates; fresh
   generation in the user's voice)
 - `profile/de_ai_rules.yaml` -- both `banned_phrases` and `outreach_only`
+- `profile/preferences.md` -- the `Work authorization` line only
 
 ## Step 3 — generate the draft per channel rubric (LOCKED)
+
+**Status disclosure** below means the user's work authorization as written in
+`profile/preferences.md`. If it says no sponsorship is ever needed, there is
+nothing to disclose: leave it out on every channel.
 
 ### recruiter
 
 LinkedIn DM:
 - **≤ 90 words**, NO subject line
-- OPT disclosure: **ONLY if asked**. Cold disclosure kills the funnel.
+- Status disclosure: **ONLY if asked**. Cold disclosure kills the funnel.
 
 Email:
 - **≤ 150 words**, short subject line (≤ 8 words)
-- OPT disclosure: **ONLY if asked**
+- Status disclosure: **ONLY if asked**
 
 Pick the medium by the first rule that applies:
 1. `--via "email"` was passed -> Email.
@@ -122,7 +127,7 @@ That is the whole rule. Reachability is not a judgment call to make here.
 
 - **≤ 120 words**
 - Warm contact you know; asking them to refer you internally
-- **OPT disclosure: light, honest, upfront mention** so the contact can
+- **Status disclosure: light, honest, upfront mention** so the contact can
   check internally before spending social capital
 - Direct ask: "would you be open to forwarding my resume to <X>?"
 
@@ -134,7 +139,7 @@ That is the whole rule. Reachability is not a judgment call to make here.
   `profile/contacts.yaml`, the `--via` context, or a `source:` field in
   `profile/bullets.md`
 - **Ask for a 15-minute call -- NOT a referral up front**
-- **OPT disclosure: light, honest, upfront mention**
+- **Status disclosure: light, honest, upfront mention**
 
 ### Output file structure
 
@@ -165,7 +170,7 @@ status: draft
 # Why this approach
 
 <2-3 sentences: which voice cue you mirrored, which JD signal you
-referenced, why this OPT-disclosure choice for this channel.
+referenced, why this disclosure choice for this channel.
 The user deletes this section before sending.>
 ```
 
@@ -236,9 +241,9 @@ print(f'OK: outreach[] now has {len(data[\"outreach\"])} entry/entries')
 - [ ] Word count is within the channel limit
 - [ ] state.yaml.outreach[] has a new `{channel, to, status: draft, draft_file}` entry,
       carrying `contact_id` when the recipient came from `contacts.yaml`
-- [ ] If channel is `recruiter`, the draft does NOT volunteer OPT status
-- [ ] If channel is `referral` or `alumni`, the draft DOES surface OPT
-      lightly and upfront
+- [ ] If channel is `recruiter`, the draft does NOT volunteer work-authorization status
+- [ ] If channel is `referral` or `alumni` and there is a status to disclose,
+      the draft DOES surface it lightly and upfront
 
 If any assertion fails, do NOT report success.
 

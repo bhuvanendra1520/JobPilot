@@ -76,6 +76,7 @@ TODAY=$(date "+%B %-d, %Y")
 ENV_FILE="/tmp/cover_letter_$1_env.sh"
 {
   printf 'VERTICAL=%q\n'        "$VERTICAL"
+  printf 'LATEST_DIR=%q\n'      "$LATEST_DIR"
   printf 'OUT_DIR=%q\n'         "$OUT_DIR"
   printf 'APPLICANT_NAME=%q\n'  "$APPLICANT_NAME"
   printf 'FILE_SLUG=%q\n'       "$FILE_SLUG"

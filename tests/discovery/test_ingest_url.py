@@ -293,3 +293,31 @@ class TestLocationDropHint:
                             lambda *a, **k: _row(location="Austin, TX"))
         info = ingest("https://x", vertical="example_primary", **_dirs(tmp_path))
         assert info["job_id"]
+
+
+class TestReingestVertical:
+    def _ingest(self, tmp_path, monkeypatch, run_id, vertical, **row):
+        monkeypatch.setattr(ingest_url, "current_run_id", lambda: run_id)
+        monkeypatch.setattr(ingest_url, "fetch_row", lambda url, **kw: _row(**row))
+        return ingest("u", vertical=vertical, **_dirs(tmp_path))
+
+    def test_corrected_vertical_replaces_the_first(self, tmp_path, monkeypatch):
+        day = pd.Timestamp.today().strftime("%Y-%m-%d")
+        first = self._ingest(tmp_path, monkeypatch, f"{day}_0900", "example_primary")
+        second = self._ingest(tmp_path, monkeypatch, f"{day}_0905", "example_secondary")
+        assert first["vertical"] == "example_primary"
+        assert second["vertical"] == "example_secondary"
+        assert second["job_id"] == first["job_id"]
+
+    def test_correction_wins_over_a_longer_jd(self, tmp_path, monkeypatch):
+        day = pd.Timestamp.today().strftime("%Y-%m-%d")
+        self._ingest(tmp_path, monkeypatch, f"{day}_0900", "example_primary", jd=_JD * 2)
+        second = self._ingest(tmp_path, monkeypatch, f"{day}_0905", "example_secondary")
+        assert second["vertical"] == "example_secondary"
+        assert second["jd_text"].strip() == (_JD * 2).strip()
+
+    def test_a_guessed_vertical_does_not_undo_a_chosen_one(self, tmp_path, monkeypatch):
+        day = pd.Timestamp.today().strftime("%Y-%m-%d")
+        self._ingest(tmp_path, monkeypatch, f"{day}_0900", "example_secondary")
+        second = self._ingest(tmp_path, monkeypatch, f"{day}_0905", None, jd=_JD * 2)
+        assert second["vertical"] == "example_secondary"
