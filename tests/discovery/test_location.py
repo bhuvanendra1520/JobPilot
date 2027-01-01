@@ -266,3 +266,44 @@ def test_genuine_us_foreign_namesake_stays_unresolved(raw):
     # "Lebanon"/"Georgia" name both a US place and a country, so the signals
     # genuinely conflict. Unresolved -> kept for manual review, never auto-dropped.
     assert _is_kept_unresolved(raw)
+
+
+# ---------------------------------------------------------------------
+# An explicit foreign country beats a US city that shares the name.
+# ---------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw,country", [
+    ("Dublin, Ireland", "Ireland"),
+    ("Vancouver, Canada", "Canada"),
+    ("Paris, France", "France"),
+    ("Melbourne, Australia", "Australia"),
+    ("Cambridge, United Kingdom", "United Kingdom"),
+    ("Remote - Dublin, Ireland", "Ireland"),
+    # The region shares a US city's name.
+    ("Toronto, Ontario, Canada", "Canada"),
+    ("Vancouver, British Columbia, Canada", "Canada"),
+    ("Melbourne, Victoria, Australia", "Australia"),
+    ("Dublin, County Dublin, Ireland", "Ireland"),
+    ("Ireland - Dublin", "Ireland"),
+    ("Dublin, Ireland (Hybrid)", "Ireland"),
+])
+def test_foreign_country_outranks_us_namesake_city(raw, country):
+    assert parse_location(raw).country == country
+    assert _is_foreign(raw)
+
+
+@pytest.mark.parametrize("raw", [
+    "New York, Dublin, Ireland",
+    "New York or Dublin, Ireland",
+    "Austin, TX; Dublin, Ireland",
+    "Remote - US or Dublin, Ireland",
+    "Boston; Toronto, Canada",
+    # The foreign country has a town of the same name as the US city.
+    "Boston, London, United Kingdom",
+    "Boston - London, United Kingdom",
+    "Boston / London, United Kingdom",
+    "London, Boston, United Kingdom",
+    "London, Chicago, United Kingdom",
+])
+def test_us_option_beside_a_foreign_country_is_kept(raw):
+    assert _is_kept_unresolved(raw)

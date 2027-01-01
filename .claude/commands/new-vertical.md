@@ -1,5 +1,5 @@
 ---
-description: Interactive interview that onboards a brand-new job-search vertical — one profile/verticals.yaml block, classifier rules, title gate, rubric.md + tailoring.md, scoring resume, doc pointers. No code edits; everything derives from the config. Four batched rounds, ~10-15 min: user gives hints, the command drafts, user confirms, verify.
+description: 'Interactive interview that onboards a brand-new job-search vertical — one profile/verticals.yaml block, classifier rules, title gate, rubric.md + tailoring.md, scoring resume. No code edits; everything derives from the config. Four batched rounds, ~10-15 min: user gives hints, the command drafts, user confirms, verify.'
 model: opus
 effort: high
 allowed-tools:
@@ -19,9 +19,8 @@ Verticals are data-driven: `profile/verticals.yaml` +
 `profile/verticals/<name>/{rubric.md, tailoring.md}` are the single
 registry; `src/` and the other commands derive everything from them.
 Onboarding a vertical is therefore a **pure data exercise** — if you find
-yourself editing a `.py` file or a command file other than the doc pointers
-in Round 4, stop: either the config contract is being violated or something
-regressed.
+yourself editing a `.py` file or a command file, stop: either the config
+contract is being violated or something regressed.
 
 ## How this runs (binding)
 
@@ -104,8 +103,8 @@ Draft both, show both, apply on one confirmation.
 - `display_name` — shortlist section header text.
 - `resume_file` — REQUIRED. Repo-relative path to the resume judges score
   this lane against (read by `score-judge.md`); convention is
-  `profile/verticals/<name>/resume_<name>.md`. Round 3 creates the file; the
-  block won't load until it exists.
+  `profile/verticals/<name>/resume_<name>.md`. Round 3 creates the file;
+  `verticals-check` fails until it exists, though the block itself loads.
 - `search_terms` — full discovery query list; `linkedin_terms` — the
   reduced LinkedIn set (429 mitigation; may equal `search_terms`). Mirror the
   comment style of the reference block (spine vs adjacent/tail tiers).
@@ -185,8 +184,7 @@ lane's files as the shape reference (the committed
 `profile/verticals/example_*/` show the neutral template).
 
 - **the scoring resume** — the file `<name>.resume_file` points at (Round 2
-  set it). `resume_file` is REQUIRED and its target must exist, so Round 2's
-  block won't load until this file is on disk. Ask which existing resume this
+  set it). `verticals-check` fails until this file is on disk. Ask which existing resume this
   lane should be judged against: copy that one and reframe its summary and
   section order for the lane, or start from
   `profile/verticals/example_primary/resume_example_primary.md`. Everything

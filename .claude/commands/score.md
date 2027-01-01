@@ -53,7 +53,7 @@ internally; for a full vertical re-judge use `/rescore --vertical`.)
    - Exit 1 with `unreadable batch file(s), staging kept` → rows already
      merged are banked and staging is intact. Repair the named file, re-run
      merge (safe: rows overwrite by job_id). Never delete a batch to make
-     merge pass — that discards ~100 judged rows.
+     merge pass — that discards its judged rows.
 
 4. `uv run python -m src.score_cli render`
    - Writes `shortlist/<date>.md`, prints the report line.

@@ -118,6 +118,18 @@ def select_unscored(clean_path: Path, scored_path: Path) -> pd.DataFrame:
     return clean[~clean["job_id"].astype(str).isin(scored_ids)].copy()
 
 
+def _scored_in_another_vertical(
+    clean_path: Path, scored_path: Path, job_id: str
+) -> pd.DataFrame:
+    """The clean row for job_id if its score was made under another vertical,
+    else an empty frame."""
+    clean = pd.read_parquet(clean_path)
+    scored = pd.read_parquet(scored_path)
+    row = clean[clean["job_id"].astype(str) == job_id]
+    lanes = set(scored.loc[scored["job_id"].astype(str) == job_id, "vertical"])
+    return row[~row["vertical"].isin(lanes)].copy()
+
+
 def dump_unscored(
     clean_path: Path,
     scored_path: Path,
@@ -165,7 +177,8 @@ def dump_unscored(
     a future run without this filter.
 
     only_job_id=<id> restricts to that one row (used by /ingest). Composes
-    with only_vertical; an id absent from the selection yields 0.
+    with only_vertical; an id absent from the selection yields 0. A score made
+    under a different vertical does not count as scored here.
 
     skip_prescreens=True suppresses the hard_ineligible and disqualifier
     branches so a deliberately ingested row reaches a judge and gets real
@@ -181,6 +194,8 @@ def dump_unscored(
         df = pd.read_parquet(clean_path)
     else:
         df = select_unscored(clean_path, scored_path)
+        if only_job_id is not None and df[df["job_id"].astype(str) == only_job_id].empty:
+            df = _scored_in_another_vertical(clean_path, scored_path, only_job_id)
     if only_vertical is not None:
         df = df[df["vertical"] == only_vertical]
     if only_job_id is not None:

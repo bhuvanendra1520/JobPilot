@@ -18,6 +18,7 @@ COLUMNS: list[str] = [
     "job_type",
     "job_level",
     "vertical",
+    "vertical_set_by",  # "user" when the user chose the vertical, else ""
 ]
 
 def naive_datetime(values) -> pd.Series:
@@ -48,6 +49,7 @@ def make_row(**kwargs) -> dict:
         "job_type": "",
         "job_level": "",
         "vertical": "",
+        "vertical_set_by": "",
     }
 
     for k, v in kwargs.items():

@@ -5,6 +5,7 @@ A bug in any of them silently drops or duplicates scored rows, so they carry
 coverage even though the scoring prompt itself does not."""
 from __future__ import annotations
 
+import dataclasses
 import json
 from datetime import datetime
 from pathlib import Path
@@ -161,6 +162,24 @@ def test_dump_unscored_only_job_id_selects_one_row(tmp_path):
                       only_job_id="bbbbbbbb")
     assert n == 1
     assert json.loads(out_path.read_text(encoding="utf-8").strip())["job_id"] == "bbbbbbbb"
+
+
+def test_dump_unscored_only_job_id_rescores_after_a_vertical_change(tmp_path):
+    clean_p = _make_clean(tmp_path, [
+        {"job_id": "aaaaaaaa", "vertical": "example_secondary"},
+        {"job_id": "bbbbbbbb", "vertical": "example_secondary"},
+    ])
+    scored_p = tmp_path / "scored.parquet"
+    merge_scores(scored_p, [
+        _valid_score(job_id="aaaaaaaa", vertical="example_primary"),
+        _valid_score(job_id="bbbbbbbb", vertical="example_primary"),
+    ], scored_by_model="m")
+    out_path = tmp_path / "staging" / "unscored.jsonl"
+    assert dump_unscored(clean_p, scored_p, out_path, only_job_id="aaaaaaaa",
+                         skip_prescreens=True) == 1
+    assert json.loads(out_path.read_text(encoding="utf-8"))["job_id"] == "aaaaaaaa"
+    # A plain /score run never re-judges on a vertical change.
+    assert dump_unscored(clean_p, scored_p, out_path) == 0
 
 
 def test_dump_unscored_only_job_id_already_scored_yields_zero(tmp_path):
@@ -371,6 +390,15 @@ def test_secondary_disqualify_reason_matches_phrases(cfg):
 
 def test_secondary_disqualify_reason_case_insensitive(cfg):
     assert disqualify_reason(cfg.verticals["example_secondary"], "Ph.D. Required in Mathematics or Statistics") == "phrase"
+
+
+@pytest.mark.parametrize("field, jd, title, expected", [
+    ("disqualifier_title_phrases", "", "widget director", "title"),
+    ("disqualifier_phrases", "reports to the director", "", "phrase"),
+])
+def test_disqualify_reason_ignores_config_phrase_case(cfg, field, jd, title, expected):
+    v = dataclasses.replace(cfg.verticals["example_primary"], **{field: ("Director",)})
+    assert disqualify_reason(v, jd, title) == expected
 
 
 def test_secondary_disqualify_reason_none_on_preferred_not_required(cfg):

@@ -107,12 +107,12 @@ def disqualify_reason(
     for the judge."""
     if isinstance(title, str) and title:
         title_lowered = title.lower()
-        if any(p in title_lowered for p in vertical.disqualifier_title_phrases):
+        if any(p.lower() in title_lowered for p in vertical.disqualifier_title_phrases):
             return "title"
     if not isinstance(jd_text, str) or not jd_text:
         return None
     lowered = jd_text.lower()
-    if any(phrase in lowered for phrase in vertical.disqualifier_phrases):
+    if any(phrase.lower() in lowered for phrase in vertical.disqualifier_phrases):
         return "phrase"
     if max_years_required(jd_text) > vertical.disqualifier_max_years:
         return "years"

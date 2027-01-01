@@ -276,6 +276,7 @@ def ingest(
     if v not in cfg.verticals:
         _bad_vertical(vertical, sorted(cfg.verticals))
     row["vertical"] = v
+    row["vertical_set_by"] = "user" if vertical else ""
 
     # A URL ingest is a deliberate, user-initiated add (URL-mode /tailor), so it
     # must bypass discovery's title_exclude_terms exactly like an inbox/ manual

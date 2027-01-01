@@ -101,7 +101,7 @@ for _, row in keepers.iterrows():
 # Deduplicate + count frequency
 from collections import Counter
 freq = Counter(item['keyword'] for item in all_kw)
-# Top 40 by frequency, then by fit of first-appearing row
+# Top 40 by fit of first-appearing row, then sorted by frequency
 seen = set()
 top = []
 for item in sorted(all_kw, key=lambda x: -x['fit']):
@@ -122,8 +122,7 @@ Then `Read` these files:
 
 ## Step 2 — build the gap map
 
-For each keyword in `/tmp/shortlist_keywords.json`, do the following analysis in
-your head before writing any output:
+Classify each keyword in `/tmp/shortlist_keywords.json` before writing any output:
 
 1. **Check coverage:** Is this keyword (or a close variant) already present in
    any bullet's `allowable_synonyms` list or in the canonical text of that bullet?
@@ -278,7 +277,7 @@ it for a new bullet entirely.**
 | ... | ... | ... | ... | ... | ... |
 ```
 
-Only include entries where the confidence is `likely`. Cap at 12 rows total
+Include `likely` entries, plus any shortlist-backed `possible`. Cap at 12 rows total
 across all contexts — if you have more candidates, rank employment items by
 shortlist keyword frequency and project items by how specific they are to that
 project, then cut the tail.
@@ -290,7 +289,7 @@ After the user confirms items from this table, they can either:
 a) Add a phrase to an existing bullet's `allowable_synonyms` (if it's a synonym
    for something already claimed), or
 b) Draft a new canonical bullet for a genuinely undocumented capability — which
-   is outside this command's scope; `/tailor` will prompt them when needed.
+   is outside this command's scope; the user adds it to `profile/bullets.md`.
 
 ## Step 3c — Track 3: skills_master gap-fill + memory unlock
 

@@ -14,9 +14,10 @@ auto-fixed. The loop:
 2. Re-run the same lint command on the same file.
 3. Repeat, **at most 5 attempts total**.
 
-If violations remain after 5 attempts, **hard-refuse**: write no output files
-(delete any partial output dir), and tell the user which phrase and which
-category kept failing, plus the line it is on.
+If violations remain after 5 attempts, **hard-refuse**: write no output files,
+and tell the user which phrase and which category kept failing, plus the line it
+is on. Delete a partial output dir only if this run created it. `/cover-letter`
+writes into `/tailor`'s dir, which holds the finished resume: leave it alone.
 
 **Never ship a flagged phrase.** Not with a warning, not with a note in the
 report, not "resolved in spirit". The linter returning empty is the only exit.

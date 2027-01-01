@@ -4,9 +4,9 @@ Read by `/tailor` and `/cover-letter`.
 
 **`OUT_DIR`, `FILE_SLUG` and `BASENAME`** (`Resume` or `Cover_Letter`) must be set
 in the SAME Bash call as the block below — shell state does not persist between
-Bash calls. `/tailor` prepends its Step 1 preamble
-(`. /tmp/tailor_<job_id>_env.sh`) and sets `BASENAME`; `/cover-letter` substitutes
-all three as literals. All three must be non-empty; the block checks, because an
+Bash calls. Each caller prepends its own preamble (`. /tmp/tailor_<job_id>_env.sh`
+or `. /tmp/cover_letter_<job_id>_env.sh`) and sets `BASENAME`. All three must be
+non-empty; the block checks, because an
 unset one silently produces `_.docx` and then reports the failed copy as if Word
 were at fault.
 

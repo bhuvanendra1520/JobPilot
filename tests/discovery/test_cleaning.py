@@ -374,6 +374,24 @@ def test_exact_dedupe_keeps_longest_jd():
     assert out["url"].iloc[0] == "https://example.com/long"
 
 
+@pytest.mark.parametrize("vertical,set_by,expected", [
+    ("example_secondary", "user", "example_secondary"),
+    ("example_secondary", "", "example_primary"),      # guessed from the title
+    ("example_typo", "user", "example_primary"),       # not a configured lane
+])
+def test_exact_dedupe_only_a_chosen_lane_overrides(vertical, set_by, expected):
+    keys = {"company_normalized": "acme", "title_normalized": "widget engineer"}
+    df = pd.DataFrame([
+        {**keys, "source": "linkedin", "vertical": "example_primary",
+         "vertical_set_by": "", "jd_text": "long " * 200},
+        {**keys, "source": "manual", "vertical": vertical,
+         "vertical_set_by": set_by, "jd_text": "short " * 60},
+    ])
+    out = exact_dedupe(df)
+    assert out["vertical"].tolist() == [expected]
+    assert out["source"].tolist() == ["linkedin"]
+
+
 def test_blank_company_rows_are_dropped_not_collapsed(tmp_path):
     """A null company from JobSpy normalizes to "", so job_id becomes a function
     of the title alone and two rows from different employers collide — one is

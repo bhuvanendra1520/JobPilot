@@ -54,6 +54,21 @@ def test_parse_frontmatter_vertical_wins_over_classifier(tmp_path, cfg):
     assert row["vertical"] == "example_tertiary"
 
 
+def test_parse_unconfigured_vertical_falls_back_to_classifier(tmp_path, cfg, caplog):
+    text = VALID.replace("vertical: example_tertiary", "vertical: example_typo")
+    row = inbox.parse_inbox_file(write(tmp_path, "a.md", text))
+    assert row["vertical"] == cleaning.classify_vertical_from_title(row["title"])
+    assert row["vertical_set_by"] == ""
+    assert "example_typo" in caplog.text
+
+
+def test_parse_records_whether_the_user_set_the_vertical(tmp_path, cfg):
+    chosen = inbox.parse_inbox_file(write(tmp_path, "a.md", VALID))
+    guessed = inbox.parse_inbox_file(
+        write(tmp_path, "b.md", VALID.replace("vertical: example_tertiary\n", "")))
+    assert (chosen["vertical_set_by"], guessed["vertical_set_by"]) == ("user", "")
+
+
 def test_parse_missing_vertical_falls_back_to_classifier(tmp_path, cfg):
     text = VALID.replace("vertical: example_tertiary\n", "")
     row = inbox.parse_inbox_file(write(tmp_path, "a.md", text))
@@ -160,3 +175,48 @@ def test_inbox_source_does_not_touch_the_repo_inbox(tmp_path, cfg, monkeypatch):
     assert result.report_lines == ["Inbox: processed=1, malformed=0"]
     after = sorted(p.name for p in REPO_INBOX.glob("*.md")) if REPO_INBOX.exists() else []
     assert before == after
+
+
+@pytest.mark.parametrize("line", [
+    "location: [Austin, Dallas]",
+    "employment_type: {a: b}",
+    "salary_min: [1, 2]",
+    "posted_date: 2026-02-30",
+])
+def test_bad_optional_field_is_malformed_and_spares_other_clips(tmp_path, cfg, line):
+    d = tmp_path / "inbox"
+    write(d, "a.md", VALID)
+    write(d, "b.md", f"---\ncompany: B\ntitle: T\nurl: u\n{line}\n---\nbody\n")
+    write(d, "c.md", VALID)
+    df, counts = inbox.ingest_inbox(d)
+    assert counts == {"processed": 2, "malformed": 1}
+    assert len(df) == 2
+    assert (d / ".malformed" / "b.md").exists()
+
+
+def test_non_utf8_clip_is_malformed(tmp_path, cfg):
+    p = tmp_path / "a.md"
+    p.write_bytes(VALID.replace("Acme Corp", "Caf\u00e9").encode("latin-1"))
+    assert inbox.parse_inbox_file(p) is None
+
+
+def test_numeric_location_is_read_as_text(tmp_path, cfg):
+    text = VALID.replace("location: Boston, MA", "location: 94105")
+    assert inbox.parse_inbox_file(write(tmp_path, "a.md", text))["location"] == "94105"
+
+
+def test_crash_while_parsing_moves_nothing(tmp_path, cfg, monkeypatch):
+    d = tmp_path / "inbox"
+    write(d, "a.md", VALID)
+    write(d, "b.md", VALID)
+    real = inbox.parse_inbox_file
+
+    def boom(path):
+        if path.name == "b.md":
+            raise RuntimeError("boom")
+        return real(path)
+
+    monkeypatch.setattr(inbox, "parse_inbox_file", boom)
+    with pytest.raises(RuntimeError):
+        inbox.ingest_inbox(d)
+    assert sorted(p.name for p in d.glob("*.md")) == ["a.md", "b.md"]
