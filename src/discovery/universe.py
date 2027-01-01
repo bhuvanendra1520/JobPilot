@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from dataclasses import dataclass
 import yaml
 import pandas as pd
@@ -18,6 +19,8 @@ DEFAULT_COMPANIES_PATH = REPO_ROOT / "profile" / "companies.yaml"
 CSV_DIR = REPO_ROOT / "data" / "universe"
 HEALTH_PATH = REPO_ROOT / "jobs" / "universe_health.parquet"
 _SCHEMA_VERSION = 1
+# update_health rewrites the whole ledger, and the boards poll in parallel.
+_HEALTH_LOCK = threading.Lock()
 
 @dataclass(frozen=True)
 class UniverseCompany:
@@ -29,6 +32,10 @@ class UniverseCompany:
 def update_health(ats: str, slug: str, success: bool, rows: int = 0):
     """success=False counts a strike toward pruning; call it only for a board
     that is permanently dead, never for a transient fetch failure."""
+    with _HEALTH_LOCK:
+        _update_health(ats, slug, success, rows)
+
+def _update_health(ats: str, slug: str, success: bool, rows: int):
     if HEALTH_PATH.exists():
         df = pd.read_parquet(HEALTH_PATH)
     else:

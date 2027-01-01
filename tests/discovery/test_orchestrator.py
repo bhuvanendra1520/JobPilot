@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 import pandas as pd
 from pathlib import Path
@@ -369,3 +372,155 @@ def test_resume_appends_to_an_existing_report(paths, monkeypatch):
     text = (paths / "jobs" / "runs" / f"{run_id}.md").read_text(encoding="utf-8")
     assert text.startswith(first_text)
     assert text.count("# Run ") == 1  # header not duplicated
+
+
+# ---------------------------------------------------------------------
+# Time limit across sleep, and company boards polled side by side
+# ---------------------------------------------------------------------
+
+BOARDS = ("greenhouse", "lever", "ashby")
+
+
+def test_time_asleep_does_not_use_up_the_deadline(paths, monkeypatch):
+    """A closed lid moves the wall clock but not the monotonic one."""
+    monkeypatch.setattr("src.discovery.orchestrator.load_config",
+                        lambda: _mock_config(deadline_hours=6.0, linkedin=1))
+    real_time, skew = time.time, [0.0]
+    monkeypatch.setattr(orchestrator.time, "time", lambda: real_time() + skew[0])
+
+    class _SleptThrough(_NamedSource):
+        def fetch(self, ctx):
+            skew[0] += 8 * 3600
+            return super().fetch(ctx)
+
+    first, second = _SleptThrough("manual"), _NamedSource("linkedin")
+    monkeypatch.setattr(orchestrator, "get_sources", lambda: [first, second])
+    _spy_cleaning(monkeypatch)
+
+    main([])
+
+    assert second.calls == 1
+    report = next((paths / "jobs" / "runs").glob("*.md")).read_text(encoding="utf-8")
+    assert "DEADLINE REACHED" not in report
+    assert report.count("Computer asleep for a further 480 min") == 1
+
+
+def test_company_boards_run_side_by_side_after_the_scrapers(paths, monkeypatch):
+    """Each board waits for the other two, so a serial run breaks the barrier."""
+    monkeypatch.setattr("src.discovery.orchestrator.load_config",
+                        lambda: _mock_config(indeed=1, greenhouse=1, lever=1, ashby=1))
+    barrier = threading.Barrier(3, timeout=5)
+    started = []
+
+    class _Board(_NamedSource):
+        def fetch(self, ctx):
+            started.append(self.name)
+            barrier.wait()
+            return super().fetch(ctx)
+
+    class _Scraper(_NamedSource):
+        def fetch(self, ctx):
+            started.append(self.name)
+            return super().fetch(ctx)
+
+    monkeypatch.setattr(orchestrator, "get_sources",
+                        lambda: [_Scraper("indeed"), *(_Board(n) for n in BOARDS)])
+    _spy_cleaning(monkeypatch)
+
+    main([])
+
+    assert started[0] == "indeed"
+    for name in BOARDS:
+        assert len(list((paths / "jobs" / "raw").glob(f"*_{name}.parquet"))) == 1
+    report = next((paths / "jobs" / "runs").glob("*.md")).read_text(encoding="utf-8")
+    assert "CRASHED" not in report
+    positions = [report.index(f"### Source: {n}") for n in BOARDS]
+    assert positions == sorted(positions)
+
+
+def test_one_crashing_board_keeps_the_others(paths, monkeypatch):
+    monkeypatch.setattr("src.discovery.orchestrator.load_config",
+                        lambda: _mock_config(greenhouse=1, lever=1, ashby=1))
+    monkeypatch.setattr(orchestrator, "get_sources", lambda: [
+        _NamedSource("greenhouse", raises=ValueError("kaboom")),
+        _NamedSource("lever"), _NamedSource("ashby")])
+    _spy_cleaning(monkeypatch)
+
+    main([])
+
+    raw = paths / "jobs" / "raw"
+    assert sorted(p.stem.rsplit("_", 1)[1] for p in raw.glob("*.parquet")) == ["ashby", "lever"]
+    report = next((paths / "jobs" / "runs").glob("*.md")).read_text(encoding="utf-8")
+    assert report.count("**CRASHED**") == 1
+
+
+def test_a_shard_write_failure_in_one_board_propagates(paths, monkeypatch):
+    """Same contract as a single source, and the other boards are still banked."""
+    monkeypatch.setattr("src.discovery.orchestrator.load_config",
+                        lambda: _mock_config(greenhouse=1, lever=1))
+    monkeypatch.setattr(orchestrator, "get_sources",
+                        lambda: [_NamedSource("greenhouse"), _NamedSource("lever")])
+    real_write = orchestrator.write_parquet
+
+    def write(df, path, **kw):
+        if "greenhouse" in path.name:
+            raise OSError("disk full")
+        real_write(df, path, **kw)
+
+    monkeypatch.setattr(orchestrator, "write_parquet", write)
+    calls = _spy_cleaning(monkeypatch)
+
+    with pytest.raises(OSError, match="disk full"):
+        main([])
+
+    assert len(calls) == 1
+    assert len(list((paths / "jobs" / "raw").glob("*_lever.parquet"))) == 1
+
+
+def test_an_interrupted_source_writes_no_shard(paths, monkeypatch):
+    """Otherwise --resume would skip a board that was only partly polled."""
+    ctx = orchestrator.Context(config=_mock_config(), deadline_ts=0.0)
+    (paths / "jobs" / "raw").mkdir(parents=True)
+
+    class _Interrupted(_NamedSource):
+        def fetch(self, ctx):
+            ctx.stop()
+            assert ctx.deadline_reached()
+            return super().fetch(ctx)
+
+    lines = orchestrator._run_source(_Interrupted("lever"), ctx, "2026-01-01_0000",
+                                     pd.Timestamp("2026-01-01"))
+
+    assert any("INTERRUPTED" in line for line in lines)
+    assert list((paths / "jobs" / "raw").glob("*.parquet")) == []
+
+
+def test_ctrl_c_stops_the_boards_instead_of_waiting_for_them(paths, monkeypatch):
+    ctx = orchestrator.Context(config=_mock_config(), deadline_ts=0.0)
+
+    class _Slow(_NamedSource):
+        def fetch(self, ctx):
+            give_up = time.monotonic() + 5
+            while not ctx.deadline_reached():
+                assert time.monotonic() < give_up, "never told to stop"
+                time.sleep(0.01)
+            return super().fetch(ctx)
+
+    class _InterruptedFuture:
+        def result(self):
+            raise KeyboardInterrupt
+
+    class _Pool(orchestrator.ThreadPoolExecutor):
+        def submit(self, *a, **k):
+            super().submit(*a, **k)
+            return _InterruptedFuture()
+
+    monkeypatch.setattr(orchestrator, "ThreadPoolExecutor", _Pool)
+    (paths / "jobs" / "raw").mkdir(parents=True)
+
+    with pytest.raises(KeyboardInterrupt):
+        orchestrator._run_batch([_Slow("greenhouse"), _Slow("lever")], ctx,
+                                "2026-01-01_0000", pd.Timestamp("2026-01-01"), [])
+
+    assert ctx.stopped
+    assert list((paths / "jobs" / "raw").glob("*.parquet")) == []

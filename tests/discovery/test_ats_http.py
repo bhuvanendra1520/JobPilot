@@ -142,7 +142,7 @@ def test_request_exception_exhausts_and_wraps(responses, sleeps):
 
 
 def test_deadline_crossing_retry_raises_without_sleeping(responses, sleeps, monkeypatch):
-    monkeypatch.setattr(http.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(http.time, "monotonic", lambda: 1000.0)
     responses([FakeResponse(429, headers={"Retry-After": "60"})])
     with pytest.raises(CareersError, match="deadline reached before retry"):
         fetch_json("https://x/board", deadline_ts=1030.0)
@@ -150,7 +150,7 @@ def test_deadline_crossing_retry_raises_without_sleeping(responses, sleeps, monk
 
 
 def test_deadline_with_room_still_sleeps(responses, sleeps, monkeypatch):
-    monkeypatch.setattr(http.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(http.time, "monotonic", lambda: 1000.0)
     responses([
         FakeResponse(429, headers={"Retry-After": "10"}),
         FakeResponse(200, {"ok": True}),
@@ -184,7 +184,7 @@ def test_error_carries_structured_status_and_permanence(responses, sleeps, queue
 
 
 def test_deadline_error_is_not_permanent(responses, sleeps, monkeypatch):
-    monkeypatch.setattr(http.time, "time", lambda: 1000.0)
+    monkeypatch.setattr(http.time, "monotonic", lambda: 1000.0)
     responses([FakeResponse(429, headers={"Retry-After": "60"})])
     with pytest.raises(CareersError) as exc_info:
         fetch_json("https://x/board", deadline_ts=1030.0)
